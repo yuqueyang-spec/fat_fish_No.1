@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>微光瓶 · 一只会自己写历史的瓶子</title>
-<meta name="description" content="微光瓶是一个关于演化的互动生态寓言。瓶中的每个小生物都是独立的智能体，它们觅食、结伴、追光、繁衍，并把每一次相遇写进瓶中纪年。">
+<title>微光瓶 2.0 · 把整片屏幕，还给一座会呼吸的生态</title>
+<meta name="description" content="微光瓶 2.0 是一座全屏互动生态寓言：整面屏幕都是微光的栖息地，纪年、手记、列传与此刻都会在你需要时滑出，在你不看时安静收回。">
 <meta name="theme-color" content="#050b13">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2308101c'/%3E%3Ccircle cx='32' cy='36' r='17' fill='none' stroke='%23eacb8a' stroke-width='2'/%3E%3Ccircle cx='32' cy='36' r='6' fill='%23ffe1a0'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
@@ -12,43 +12,49 @@
 <body>
 
 <div class="ambient" aria-hidden="true">
+  <div class="ambient-stars"></div>
+  <div class="aurora aurora-a"></div>
+  <div class="aurora aurora-b"></div>
   <i class="amb amb-a"></i>
   <i class="amb amb-b"></i>
   <i class="amb amb-c"></i>
   <div class="grain"></div>
 </div>
 
-<div class="app" id="app">
+<!-- ═══════════ 2.0 · 悬浮在生态之上的极简界面 ═══════════ -->
+<header class="topbar chrome" id="topbar" aria-label="微光瓶顶栏">
+  <div class="brand">
+    <div class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 44 56" fill="none">
+        <defs>
+          <linearGradient id="flaskStroke" x1="8" y1="4" x2="36" y2="52" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#f6e3b4"/><stop offset="1" stop-color="#7fd9ce"/>
+          </linearGradient>
+          <radialGradient id="flaskGlow" cx="0.5" cy="0.62" r="0.5">
+            <stop stop-color="#9cf0dd" stop-opacity=".55"/><stop offset="1" stop-color="#9cf0dd" stop-opacity="0"/>
+          </radialGradient>
+        </defs>
+        <ellipse cx="22" cy="37" rx="17" ry="15" fill="url(#flaskGlow)"/>
+        <path d="M17 5h10M18.5 5v11c0 3.6-9 8.4-9 20.5C9.5 46 15.5 51 22 51s12.5-5 12.5-14.5c0-12.1-9-16.9-9-20.5V5" stroke="url(#flaskStroke)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="22" cy="36" r="2.6" fill="#ffe8b5"/>
+        <circle cx="28.5" cy="30.5" r="1.2" fill="#9ff0dd"/>
+        <circle cx="15.5" cy="40" r="1" fill="#9ff0dd" opacity=".8"/>
+        <circle cx="25.5" cy="42.5" r=".9" fill="#ffe8b5" opacity=".8"/>
+      </svg>
+    </div>
+    <div class="brand-text">
+      <div class="brand-eyebrow">GLOWBOTTLE <b>2.0</b></div>
+      <h1 class="brand-name">微光瓶</h1>
+    </div>
+  </div>
 
-  <!-- ═══════════ 左栏：瓶况 ═══════════ -->
-  <aside class="side left" aria-label="瓶中此刻">
-    <header class="brand">
-      <div class="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 44 56" fill="none">
-          <defs>
-            <linearGradient id="flaskStroke" x1="8" y1="4" x2="36" y2="52" gradientUnits="userSpaceOnUse">
-              <stop stop-color="#f6e3b4"/><stop offset="1" stop-color="#7fd9ce"/>
-            </linearGradient>
-            <radialGradient id="flaskGlow" cx="0.5" cy="0.62" r="0.5">
-              <stop stop-color="#9cf0dd" stop-opacity=".55"/><stop offset="1" stop-color="#9cf0dd" stop-opacity="0"/>
-            </radialGradient>
-          </defs>
-          <ellipse cx="22" cy="37" rx="17" ry="15" fill="url(#flaskGlow)"/>
-          <path d="M17 5h10M18.5 5v11c0 3.6-9 8.4-9 20.5C9.5 46 15.5 51 22 51s12.5-5 12.5-14.5c0-12.1-9-16.9-9-20.5V5" stroke="url(#flaskStroke)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-          <circle cx="22" cy="36" r="2.6" fill="#ffe8b5"/>
-          <circle cx="28.5" cy="30.5" r="1.2" fill="#9ff0dd"/>
-          <circle cx="15.5" cy="40" r="1" fill="#9ff0dd" opacity=".8"/>
-          <circle cx="25.5" cy="42.5" r=".9" fill="#ffe8b5" opacity=".8"/>
-        </svg>
-      </div>
-      <div class="brand-text">
-        <div class="brand-eyebrow">GLOWBOTTLE</div>
-        <h1 class="brand-name">微光瓶</h1>
-      </div>
-    </header>
-    <p class="brand-tagline">一只会自己写历史的瓶子</p>
-
-    <section class="now" aria-label="瓶中时间">
+  <div class="time-anchor">
+    <button class="time-pill" id="timePill" type="button" aria-expanded="false" aria-controls="timeCard" title="展开瓶中此刻（T）">
+      <i class="tp-dot" aria-hidden="true"></i>
+      <span id="pillDay">第 1 日</span><span class="tp-sep" aria-hidden="true">·</span><span id="pillClock">19:00</span><span class="tp-period" id="pillPeriod">暮色四合</span>
+      <svg class="tp-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+    </button>
+    <section class="now time-card" id="timeCard" aria-label="瓶中时间" hidden>
       <div class="eyebrow"><span>此刻</span><span class="eyebrow-en">IN THE BOTTLE</span></div>
       <div class="now-main">
         <div class="now-day"><span class="now-pre">第</span><b id="dayNum">1</b><span class="now-suf">日</span></div>
@@ -62,6 +68,33 @@
         <span class="omen-next" id="omenNext">明日 · 寻常日</span>
       </div>
     </section>
+  </div>
+
+  <nav class="top-nav" aria-label="瓶外控制">
+    <button class="nav-pill" id="navStudio" type="button" aria-controls="studioPanel" aria-expanded="false" title="打开生态观测台">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 17.5l4.8-5 3.8 3 4.2-6.2 4.2 4.4"/><path d="M3.5 4.5v15h17"/></svg>
+      <span>观测台</span>
+    </button>
+    <button class="nav-pill nav-strong" id="navChron" type="button" aria-controls="rightPanel" aria-expanded="false" title="打开瓶中纪年">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4.5h10.5a2.5 2.5 0 0 1 2.5 2.5v13H7.5A2.5 2.5 0 0 1 5 17.5v-13z"/><path d="M5 17.5A2.5 2.5 0 0 1 7.5 15H18"/><path d="M8.5 8h6.5M8.5 11h4.5"/></svg>
+      <span>瓶中纪年</span><b class="nav-badge" id="navChronBadge">0</b>
+    </button>
+  </nav>
+</header>
+
+<div class="app" id="app">
+
+  <!-- ═══════════ 左侧抽屉：观测台（默认收起） ═══════════ -->
+  <aside class="side left drawer drawer-left" id="studioPanel" aria-label="生态观测台" aria-hidden="true">
+    <header class="drawer-head">
+      <div>
+        <div class="eyebrow"><span>瓶中观测台</span><span class="eyebrow-en">OBSERVATORY</span></div>
+        <h2 class="drawer-title">瓶内生态</h2>
+      </div>
+      <button class="drawer-close" id="studioClose" type="button" aria-label="收起观测台" title="收起观测台（Esc）">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </header>
 
     <section class="stats" aria-label="生态数据">
       <div class="stat"><b id="statPop">0</b><span>栖居</span></div>
@@ -103,7 +136,7 @@
     </footer>
   </aside>
 
-  <!-- ═══════════ 中央：瓶子 ═══════════ -->
+  <!-- ═══════════ 全屏舞台：整个屏幕都是它的栖息地 ═══════════ -->
   <main class="center">
     <div class="bottle-wrap" id="bottleWrap">
       <div class="bottle-aura" aria-hidden="true"></div>
@@ -113,23 +146,20 @@
         <div class="body" id="bottleBody">
           <canvas id="world" aria-label="微光瓶中的生态世界：按住拖动可洒下光露"></canvas>
           <div class="glass" aria-hidden="true"></div>
+          <div class="touch-ripple" id="touchRipple" aria-hidden="true"></div>
         </div>
       </div>
       <div class="stand" aria-hidden="true"></div>
       <div class="bottle-tag" aria-hidden="true"><span>No. 001</span><small>瓶中纪年</small></div>
     </div>
-    <div class="follow-bar" id="followBar" role="status" aria-live="polite" hidden>
-      <i class="follow-eye" aria-hidden="true"></i>
-      <span class="follow-text">正跟随 <b id="followName">微光</b><small id="followMeta"></small></span>
-      <button class="follow-btn" id="btnFollowBio" type="button" title="翻开它的微光列传">列传</button>
-      <button class="follow-btn" id="btnFollowStop" type="button" title="松开目光，让它自己游">松开</button>
-    </div>
-    <div class="hint" id="hint"><i class="hint-dot"></i><span id="hintText">按住瓶身拖动 · 洒下光露，看居民追光</span></div>
     <div class="paused-flag" id="pausedFlag" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="5" width="4" height="14" rx="1"/><rect x="13.5" y="5" width="4" height="14" rx="1"/></svg>时光暂停了 · 按空格继续</div>
   </main>
 
-  <!-- ═══════════ 右栏：纪年 / 手记 / 列传 ═══════════ -->
-  <aside class="side right" id="rightPanel" aria-label="瓶中的故事">
+  <!-- ═══════════ 右侧抽屉：纪年 / 手记 / 列传（默认收起） ═══════════ -->
+  <aside class="side right drawer drawer-right" id="rightPanel" aria-label="瓶中的故事" aria-hidden="true">
+    <button class="drawer-close drawer-close-float" id="rightClose" type="button" aria-label="收起瓶中纪年" title="收起（Esc）">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
     <div class="chron-head">
       <div class="eyebrow"><span id="panelKicker">编年</span><span class="eyebrow-en" id="panelKickerEn">THE CHRONICLE</span></div>
       <h2 class="chron-title" id="panelTitle">瓶中纪年</h2>
@@ -146,7 +176,18 @@
     <div class="panel-pane" id="livesPane" role="tabpanel" aria-labelledby="tabLives" hidden></div>
     <div class="chron-foot" id="panelFoot">此纪年由观察者与瓶中共写</div>
   </aside>
+
+  <div class="scrim" id="scrim" hidden></div>
 </div>
+
+<!-- ═══════════ 视口层：提示条与跟随条（高于遮罩，不被抽屉的 scrim 压暗） ═══════════ -->
+<div class="follow-bar" id="followBar" role="status" aria-live="polite" hidden>
+  <i class="follow-eye" aria-hidden="true"></i>
+  <span class="follow-text">正跟随 <b id="followName">微光</b><small id="followMeta"></small></span>
+  <button class="follow-btn" id="btnFollowBio" type="button" title="翻开它的微光列传">列传</button>
+  <button class="follow-btn" id="btnFollowStop" type="button" title="松开目光，让它自己游">松开</button>
+</div>
+<div class="hint" id="hint"><i class="hint-dot"></i><span id="hintText">按住瓶身拖动 · 洒下光露，看居民追光</span></div>
 
 <!-- ═══════════ 底部工具坞 ═══════════ -->
 <footer class="dock" id="dock" aria-label="观察者工具">
@@ -179,6 +220,11 @@
     <button class="speed-btn" type="button" data-speed="4" aria-pressed="false" title="时间流速 4 倍">4×</button>
   </div>
 </footer>
+
+<button class="wake-orb" id="wakeOrb" type="button" aria-label="唤醒界面" title="轻触，或移动鼠标，唤醒界面">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 6 6.2 1.9-6.2 1.9L12 19l-1.8-6.2L4 10.9l6.2-1.9L12 3z"/><circle cx="19" cy="18" r="1.1" fill="currentColor" stroke="none"/></svg>
+  <span>唤醒界面</span>
+</button>
 
 <div class="tooltip" id="agentTip" role="status" aria-hidden="true"></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -225,8 +271,16 @@
 
 <!-- 序幕 -->
 <div class="intro" id="intro">
+  <div class="intro-motes" aria-hidden="true">
+    <i style="--x:8%;--y:72%;--s:3px;--d:13s;--dl:-2s"></i><i style="--x:16%;--y:28%;--s:2px;--d:11s;--dl:-7s"></i>
+    <i style="--x:24%;--y:82%;--s:2px;--d:16s;--dl:-4s"></i><i style="--x:33%;--y:16%;--s:3px;--d:14s;--dl:-10s"></i>
+    <i style="--x:68%;--y:20%;--s:2px;--d:12s;--dl:-3s"></i><i style="--x:77%;--y:76%;--s:3px;--d:15s;--dl:-8s"></i>
+    <i style="--x:86%;--y:34%;--s:2px;--d:10s;--dl:-5s"></i><i style="--x:92%;--y:66%;--s:2px;--d:17s;--dl:-12s"></i>
+    <i style="--x:57%;--y:88%;--s:2px;--d:14s;--dl:-6s"></i><i style="--x:42%;--y:8%;--s:2px;--d:12s;--dl:-1s"></i>
+  </div>
   <div class="intro-card">
-    <div class="intro-eyebrow">A LIVING BOTTLE · 互动生态寓言</div>
+    <div class="intro-version"><span>2.0</span> IMMERSIVE EDITION</div>
+    <div class="intro-eyebrow">A LIVING BOTTLE · 全屏互动生态寓言</div>
     <div class="intro-flask" aria-hidden="true">
       <svg viewBox="0 0 130 150" fill="none">
         <defs>
@@ -249,12 +303,13 @@
     </div>
     <h1 class="intro-title">微光瓶</h1>
     <p class="intro-poem">你封存了一只空瓶。<br><em>然后，生命自己找到了路。</em></p>
-    <p class="intro-desc">瓶里住着一群小小的智能体。它们会觅食、结伴、追光、繁衍，也会竞争、犯错，然后在某个不经意的清晨，变成全新的物种。<br>你是观察者。你能给予的，只有一点光。</p>
+    <p class="intro-desc">瓶里住着一群小小的智能体。它们会觅食、结伴、追光、繁衍，也会竞争、犯错，然后在某个不经意的清晨，变成全新的物种。<br>这一次，整片屏幕都是它们的栖息地。你是观察者，也是这片微光里唯一的光源。</p>
     <div class="intro-actions">
       <button class="btn-primary" id="btnEnter" type="button">揭开瓶塞，进入瓶中</button>
       <button class="btn-text" id="btnFresh" type="button" hidden>另起一瓶</button>
     </div>
-    <div class="intro-feats" aria-hidden="true"><span>投下光露</span><i></i><span>观察演化</span><i></i><span>自动写就纪年</span></div>
+    <div class="intro-feats" aria-hidden="true"><span>整屏生态</span><i></i><span>纸页随唤随隐</span><i></i><span>亲手投下一点光</span></div>
+    <p class="intro-tip">进入后：移动鼠标或轻触屏幕唤醒界面 · 点顶部时间看此刻 · 按空格暂停</p>
     <div class="intro-saved" id="introSaved" hidden></div>
   </div>
   <div class="intro-foot">无需联网 · 无需安装 · 进度自动封存于此浏览器</div>

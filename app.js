@@ -162,6 +162,8 @@ const R = {   // 运行时资源（不存档）
   toastTimer: 0, sparkCtx: null,
   followId: null, followName: '', bioId: null, bioReturn: null, rightTab: 'chron',
   lastJournalKey: '', lastLivesKey: '',
+  uiOpen: null, timeCardOpen: false, uiTimer: 0, lastUiActivity: 0,
+  chromeHover: false, openingTimer: 0, rippleTimer: 0,
 };
 
 /* ═══════════════════════ 3 · 世界创建、物种与存档 ═══════════════════════ */
@@ -1295,9 +1297,120 @@ function updatePanelBadges() {
   setText('chronTabCount', String(S.chronicle.length));
   setText('journalTabCount', `${S.journal.length}/${JOURNAL.length}`);
   setText('livesTabCount', String(S.agents.length + S.lives.length)); // 列传 = 在世者 + 已故旧传
+  setText('navChronBadge', String(S.chronicle.length));
   if (R.rightTab === 'journal') setText('entryCount', `${S.journal.length} / ${JOURNAL.length} 枚印章`);
   else if (R.rightTab === 'lives') setText('entryCount', `${S.agents.length} 位在世 · ${S.lives.length} 则旧传`);
   else setText('entryCount', `共 ${S.chronicle.length} 则`);
+}
+
+/* ── v2.0 全屏舞台：此刻卡、纸页抽屉、自动隐身与玻璃触感 ── */
+const UI_IDLE_MS = 4800;
+const DRAWERS = {
+  studio: { panel: 'studioPanel', nav: 'navStudio', close: 'studioClose' },
+  story: { panel: 'rightPanel', nav: 'navChron', close: 'rightClose' },
+};
+function phaseName(hour) {
+  if (hour >= 5 && hour < 8) return 'dawn';
+  if (hour >= 8 && hour < 17) return 'day';
+  if (hour >= 17 && hour < 20) return 'dusk';
+  return 'night';
+}
+function anyOverlayOpen() { return !!(R.uiOpen || R.timeCardOpen); }
+function clearUiIdleTimer() { if (R.uiTimer) { clearTimeout(R.uiTimer); R.uiTimer = 0; } }
+function scheduleUiIdle() {
+  clearUiIdleTimer();
+  if (!R.started || R.paused || R.modalOpen || R.chromeHover || anyOverlayOpen()) return;
+  R.uiTimer = setTimeout(() => {
+    R.uiTimer = 0;
+    if (!R.started || R.paused || R.modalOpen || R.chromeHover || anyOverlayOpen()) return;
+    document.body.classList.add('ui-idle');
+  }, UI_IDLE_MS);
+}
+function wakeUi() {
+  document.body.classList.remove('ui-idle');
+  scheduleUiIdle();
+}
+function noteActivity() {
+  const now = performance.now();
+  if (now - R.lastUiActivity < 240) return;
+  R.lastUiActivity = now;
+  wakeUi();
+}
+function setChromeHover(on) {
+  R.chromeHover = !!on;
+  if (on) { clearUiIdleTimer(); document.body.classList.remove('ui-idle'); }
+  scheduleUiIdle();
+}
+function syncDrawerUi() {
+  for (const [kind, refs] of Object.entries(DRAWERS)) {
+    const on = R.uiOpen === kind;
+    const panel = $(refs.panel), btn = $(refs.nav);
+    if (panel) { panel.classList.toggle('is-open', on); panel.setAttribute('aria-hidden', on ? 'false' : 'true'); }
+    if (btn) { btn.classList.toggle('is-active', on); btn.setAttribute('aria-expanded', on ? 'true' : 'false'); }
+  }
+  const scrim = $('scrim'); if (scrim) scrim.hidden = !R.uiOpen;
+  if (R.uiOpen) document.body.dataset.drawer = R.uiOpen;
+  else delete document.body.dataset.drawer;
+}
+function openDrawer(kind) {
+  if (!R.started || !DRAWERS[kind] || R.modalOpen || R.uiOpen === kind) return;
+  if (R.timeCardOpen) setTimeCard(false);
+  R.uiOpen = kind; syncDrawerUi(); hideTip(); wakeUi();
+  if (kind === 'story') setRightTab(R.rightTab);
+  else { rebuildSpecies(); syncHud(true); }
+  Sfx.play('tap');
+}
+function closeDrawer(restoreFocus) {
+  const prev = R.uiOpen; if (!prev) return;
+  R.uiOpen = null; syncDrawerUi();
+  if (restoreFocus) {
+    const btn = $(DRAWERS[prev].nav);
+    if (btn) { try { btn.focus({ preventScroll: true }); } catch (_) {} }
+  } else {
+    const ae = document.activeElement;
+    if (ae && ae.closest && ae.closest('.side.drawer')) { try { ae.blur(); } catch (_) {} }
+  }
+  wakeUi();
+}
+function toggleDrawer(kind) {
+  if (R.uiOpen === kind) closeDrawer(false); else openDrawer(kind);
+}
+function setTimeCard(open) {
+  if (!R.started) return;
+  const want = !!open;
+  if (R.timeCardOpen === want) return;
+  if (want && R.uiOpen) closeDrawer(false);
+  R.timeCardOpen = want;
+  const card = $('timeCard'), pill = $('timePill');
+  if (card) card.hidden = !want;
+  if (pill) pill.setAttribute('aria-expanded', want ? 'true' : 'false');
+  if (want) { hideTip(); Sfx.play('tap'); }
+  wakeUi();
+}
+function toggleTimeCard() { setTimeCard(!R.timeCardOpen); }
+function resetOverlayUi() {
+  R.uiOpen = null; R.timeCardOpen = false;
+  const card = $('timeCard'), pill = $('timePill');
+  if (card) card.hidden = true;
+  if (pill) pill.setAttribute('aria-expanded', 'false');
+  syncDrawerUi();
+}
+function rippleAt(xp, yp) {
+  const wrap = $('bottleWrap'), rip = $('touchRipple'); if (!wrap) return;
+  if (rip) {
+    rip.style.setProperty('--rx', xp.toFixed(1) + '%');
+    rip.style.setProperty('--ry', yp.toFixed(1) + '%');
+  }
+  wrap.classList.remove('is-rippling');
+  void wrap.offsetWidth;
+  wrap.classList.add('is-rippling');
+  clearTimeout(R.rippleTimer);
+  R.rippleTimer = setTimeout(() => wrap.classList.remove('is-rippling'), 1000);
+}
+function setGlassLight(xp, yp) {
+  const b = $('bottleBody'); if (!b) return;
+  b.style.setProperty('--gx', xp.toFixed(1) + '%');
+  b.style.setProperty('--gy', yp.toFixed(1) + '%');
 }
 function syncOmenUi() {
   if (!S) return;
@@ -1415,6 +1528,7 @@ function openBio(id) {
   if (!rec) return;
   hideTip();
   R.modalOpen = true; R.bioId = id;
+  R.chromeHover = false; wakeUi();
   const bm = $('bioModal'); if (!bm) return;
   bm.hidden = false;
   const live = !!a;
@@ -1436,6 +1550,7 @@ function closeBio() {
   const bm = $('bioModal'); if (!bm || bm.hidden) return;
   bm.hidden = true; R.bioId = null; R.modalOpen = !$('modal').hidden;
   const ae = document.activeElement; if (ae && ae !== document.body && ae.blur) try { ae.blur(); } catch (e) {}
+  wakeUi();
 }
 function toggleFollow(id) {
   if (!S) return;
@@ -1497,6 +1612,11 @@ function syncHud(force) {
   const hour = hourAt(S.time), pi = periodInfo(hour);
   setText('dayNum', String(dayAt(S.time)));
   setText('clock', clockStr(hour)); setText('periodGlyph', pi.glyph); setText('periodWord', pi.word);
+  setText('pillDay', `第 ${dayAt(S.time)} 日`);
+  setText('pillClock', clockStr(hour));
+  setText('pillPeriod', pi.word);
+  const phase = phaseName(hour);
+  if (document.body.dataset.phase !== phase) document.body.dataset.phase = phase;
   const dial = $('dial'); if (dial) dial.style.setProperty('--p', (hour / 24 * 100).toFixed(1));
   const bar = $('dayBar'); if (bar) bar.style.width = (hour / 24 * 100).toFixed(1) + '%';
   const now = performance.now();
@@ -1552,6 +1672,7 @@ function togglePause() {
   if (!R.started) return;
   R.paused = !R.paused; R.acc = 0; applyPauseUi(); Sfx.play('tap');
   if (R.paused) hideTip();
+  wakeUi();
 }
 
 function eventPoint(e) {
@@ -1756,7 +1877,7 @@ function makePostcard() {
     c.fillStyle = 'rgba(236,203,144,.75)'; c.font = '24px "SimSun", "Songti SC", serif'; c.fillText('——  瓶 中 此 刻  ——', 540, 1112);
     const e = S.chronicle[0];
     c.fillStyle = 'rgba(240,233,216,.93)'; c.font = '36px "SimSun", "Songti SC", serif';
-    const lines = wrapLines(c, e ? e.text : '瓶里静悄悄的。', 790).slice(0, 4);
+    const lines = wrapLines(c, e ? e.text : '瓶里静悄悄的。', 860).slice(0, 4);
     let y = 1188; for (const ln of lines) { c.fillText(ln, 540, y); y += 58; }
     // 物种
     const living = S.species.filter(s => !s.extinct).sort((a, b) => b.count - a.count).slice(0, 5);
@@ -1790,12 +1911,14 @@ function openResetModal() {
   const modal = $('modal'); modal.hidden = false; R.modalOpen = true;
   const ok = $('modalOk'); if (ok) ok.focus();
   hideTip();
+  wakeUi();
 }
-function closeModal() { const modal = $('modal'); if (modal) modal.hidden = true; R.modalOpen = false; }
+function closeModal() { const modal = $('modal'); if (modal) modal.hidden = true; R.modalOpen = false; wakeUi(); }
 function startFresh() {
   R.dragging = false; R.pointer = null; hideTip(); R.focusSp = null; R.sparks = []; R.acc = 0; R.dewAcc = 0;
   R.lastEntryId = null; R.speciesKey = ''; R.paused = false;
   R.followId = null; R.followName = ''; R.bioId = null; R.lastJournalKey = ''; R.lastLivesKey = ''; R.rightTab = 'chron';
+  resetOverlayUi();
   const bm = $('bioModal'); if (bm) bm.hidden = true;
   const fb = $('followBar'); if (fb) fb.hidden = true;
   const sound = S ? S.settings.sound !== false : true;
@@ -1804,11 +1927,17 @@ function startFresh() {
   R.byId = new Map(S.agents.map(a => [a.id, a]));
   applyPauseUi(); rebuildSpecies(); setRightTab('chron'); rebuildTimeline(); syncHud(true); drawSparkline();
   saveGame();
+  wakeUi();
 }
 function enterFromIntro() {
   if (R.started) return;
   Sfx.init(); applySoundState(); Sfx.resume();
   R.started = true; R.lastTick = performance.now(); R.lastSave = performance.now();
+  document.body.classList.add('is-opening');
+  clearTimeout(R.openingTimer);
+  R.openingTimer = setTimeout(() => document.body.classList.remove('is-opening'), 1750);
+  R.lastUiActivity = performance.now();
+  wakeUi();
   const intro = $('intro'); intro.classList.add('is-leaving');
   setTimeout(() => { intro.hidden = true; }, 800);
   saveGame();
@@ -1841,6 +1970,9 @@ function bindUi() {
     e.preventDefault();
     const p = eventPoint(e);
     R.mouse = { x: p.x, y: p.y, clientX: e.clientX, clientY: e.clientY };
+    R.lastUiActivity = performance.now(); wakeUi();
+    setGlassLight(p.x / R.W * 100, p.y / R.H * 100);
+    if (!R.modalOpen && insideBottle(p.x, p.y, .985)) { if (!R.paused) rippleAt(p.x / R.W * 100, p.y / R.H * 100); }
     if (R.paused) { toast('时光暂停着——先按空格，或点底部中间的继续键。'); return; }
     if (R.modalOpen) return;
     if (R.tool === 'shake') { doShake(); return; }
@@ -1865,6 +1997,7 @@ function bindUi() {
   canvas.addEventListener('pointermove', e => {
     const p = eventPoint(e);
     R.mouse = { x: p.x, y: p.y, clientX: e.clientX, clientY: e.clientY };
+    setGlassLight(p.x / R.W * 100, p.y / R.H * 100);
     if (R.dragging) { if (R.tool === 'dew') R.pointer = p; return; }
     if (e.pointerType === 'mouse' && R.started) updateHoverTarget(p);
   });
@@ -1881,6 +2014,25 @@ function bindUi() {
   document.querySelectorAll('.tool[data-tool]').forEach(b => b.addEventListener('click', () => setTool(b.dataset.tool)));
   document.querySelectorAll('.speed-btn').forEach(b => b.addEventListener('click', () => setSpeed(Number(b.dataset.speed))));
   $('btnPause').addEventListener('click', togglePause);
+
+  // v2.0：此刻卡、纸页抽屉、遮罩与唤醒。按钮都留在原地，方便键盘与自动化点击。
+  $('timePill').addEventListener('click', toggleTimeCard);
+  $('navStudio').addEventListener('click', () => toggleDrawer('studio'));
+  $('navChron').addEventListener('click', () => toggleDrawer('story'));
+  $('studioClose').addEventListener('click', () => closeDrawer(false));
+  $('rightClose').addEventListener('click', () => closeDrawer(false));
+  $('scrim').addEventListener('pointerdown', e => { e.preventDefault(); closeDrawer(false); });
+  $('wakeOrb').addEventListener('click', () => { wakeUi(); Sfx.play('tap'); });
+  document.addEventListener('pointerdown', e => {
+    if (R.timeCardOpen && e.target && e.target.closest && !e.target.closest('#timeCard, #timePill')) setTimeCard(false);
+  });
+  ['topbar', 'dock', 'studioPanel', 'rightPanel'].forEach(id => {
+    const el = $(id); if (!el) return;
+    el.addEventListener('pointerenter', () => setChromeHover(true));
+    el.addEventListener('pointerleave', () => setChromeHover(false));
+  });
+  ['pointermove', 'pointerdown', 'wheel'].forEach(ev => window.addEventListener(ev, noteActivity, { passive: true }));
+  window.addEventListener('keydown', noteActivity);
 
   $('btnSound').addEventListener('click', () => {
     S.settings.sound = !(S.settings.sound !== false);
@@ -1935,6 +2087,14 @@ function bindUi() {
     if (!modal.hidden) { if (e.key === 'Escape') { e.preventDefault(); closeModal(); } return; }
     if (!R.started) return;
     const t = e.target; const tag = t && t.tagName ? t.tagName.toLowerCase() : '';
+    if (e.key === 'Escape') {
+      if (R.timeCardOpen) { e.preventDefault(); setTimeCard(false); return; }
+      if (R.uiOpen) { e.preventDefault(); closeDrawer(true); return; }
+      R.focusSp = null; rebuildSpecies(); hideTip(); return;
+    }
+    if ((e.key === 't' || e.key === 'T') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault(); toggleTimeCard(); return;
+    }
     if (t && t.closest && t.closest('.sp-card')) return; // 图鉴卡片自己处理 Enter / Space
     const tabBtn = t && t.closest ? t.closest('.panel-tab') : null;
     if (tabBtn && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
@@ -1952,7 +2112,6 @@ function bindUi() {
     else if (e.key === '2') setTool('feed');
     else if (e.key === '3') setTool('shake');
     else if (e.key === '4') setTool('observe');
-    else if (e.key === 'Escape') { R.focusSp = null; rebuildSpecies(); hideTip(); }
   });
 
   window.addEventListener('pagehide', saveGame);
@@ -2009,6 +2168,8 @@ function init() {
   settleWorldToBottle();
   R.sprites = new Map();
   bindUi();
+  resetOverlayUi();
+  document.body.classList.remove('ui-idle', 'is-opening');
   setTool('dew', true); setSpeed(1, true); applyPauseUi();
   const sb = $('btnSound'); if (sb) sb.setAttribute('aria-pressed', S.settings.sound !== false ? 'true' : 'false');
   setRightTab('chron');
@@ -2036,9 +2197,12 @@ function init() {
         journal: S.journal.map(j => j.id), journalCount: S.journal.length, lives: S.lives.length, followId: R.followId, followName: R.followName,
         rightTab: R.rightTab, bioId: R.bioId, readLives: S.stats.readLives || 0,
         tool: R.tool, paused: R.paused, speed: R.speed,
+        uiOpen: R.uiOpen, timeCardOpen: R.timeCardOpen, uiIdle: document.body.classList.contains('ui-idle'),
+        phase: document.body.dataset.phase || '',
       };
     },
     saveGame, setTool, setSpeed, togglePause, startFresh, openBio, closeBio, toggleFollow, setRightTab, checkJournal, JOURNAL,
+    openDrawer, closeDrawer, toggleDrawer, setTimeCard, toggleTimeCard, wakeUi, rippleAt,
     feed(x, y) { doFeed(x, y); }, dew(x, y) { for (let i = 0; i < 5; i++) doDew(x, y, i === 0); }, shake() { doShake(); },
   };
 }
