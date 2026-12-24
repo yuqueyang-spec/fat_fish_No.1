@@ -164,6 +164,10 @@ const R = {   // 运行时资源（不存档）
   lastJournalKey: '', lastLivesKey: '',
   uiOpen: null, timeCardOpen: false, uiTimer: 0, lastUiActivity: 0,
   chromeHover: false, openingTimer: 0, rippleTimer: 0,
+  // v2.1 · 整屏光尘与工具的全屏回应（不存档）
+  stage: null, stageCtx: null, SW: 0, SH: 0, stageDpr: 1, stageMotes: [], stageP: [],
+  stageLast: 0, stageReduced: false, stagePointer: { x: -9999, y: -9999, t: 0 },
+  sillY: 0, fxTimers: {},
 };
 
 /* ═══════════════════════ 3 · 世界创建、物种与存档 ═══════════════════════ */
@@ -1044,6 +1048,153 @@ function spriteFor(hue) {
 }
 function drawGlow(c, x, y, hue, r) { const s = spriteFor(hue); c.drawImage(s, x - r, y - r, r * 2, r * 2); }
 
+/* ═══════════════════════ 7.5 · v2.1 暮色窗台：整屏光尘与工具反应 ═══════════════════════
+   窗外的天光、花枝、飞鸟、远山都是 CSS；这里只负责两点：
+   ① 飘过整个屏幕（包括瓶外、界面之后）的浮尘与光斑；② 工具落下时从瓶里溢到整个房间的回应。 */
+function stageSeedMotes() {
+  const W = R.SW, H = R.SH, arr = [];
+  if (!W || !H) return arr;
+  const n = Math.round(Math.min(78, Math.max(22, (W * H) / 23500)));
+  const bokehN = Math.max(3, Math.round(n * .14));
+  const scale = Math.max(.85, Math.min(1.5, W / 1440));
+  for (let i = 0; i < n; i++) {
+    const bokeh = i < bokehN;
+    arr.push({
+      x: rand(0, W), y: rand(0, H),
+      r: bokeh ? rand(15, Math.min(46, W * .055)) : rand(1.4, 4.4) * scale,
+      hue: Math.random() < .58 ? 44 : (Math.random() < .55 ? 174 : 208),
+      a: bokeh ? rand(.045, .115) : rand(.2, .58),
+      tw: rand(.3, 1.2), ph: rand(TAU), sway: rand(.16, .48), swayAmp: rand(5, 24),
+      rise: bokeh ? rand(.8, 2.4) : rand(2.4, 8.4), drift: rand(-3.2, 3.2), bokeh,
+    });
+  }
+  return arr;
+}
+
+function resizeStage() {
+  const cv = R.stage; if (!cv || !R.stageCtx) return;
+  const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const pw = Math.round(w * dpr), ph = Math.round(h * dpr);
+  const changed = (w !== R.SW || h !== R.SH || dpr !== R.stageDpr);
+  if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; }
+  R.SW = w; R.SH = h; R.stageDpr = dpr;
+  R.stageCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (changed || !R.stageMotes.length) R.stageMotes = stageSeedMotes();
+
+  // 窗台必须正好接住瓶底：把瓶子的真实布局高度交给 CSS 的 --tw-sill
+  const wrap = $('bottleWrap');
+  if (wrap) {
+    const br = wrap.getBoundingClientRect();
+    document.documentElement.style.setProperty('--bottle-bottom', br.bottom.toFixed(2) + 'px');
+  }
+  const sill = $('scenerySill');
+  if (sill) R.sillY = sill.getBoundingClientRect().top;
+}
+
+/* 工具的全屏粒子反应。不改变任何生态数值，只是让「整个房间」回应这一次触碰。 */
+function stageReact(kind) {
+  if (!R.stageCtx) return;
+  const W = R.SW, H = R.SH, sillY = R.sillY || H * .8, reduced = R.stageReduced;
+  const push = p => { if (R.stageP.length >= 260) R.stageP.shift(); R.stageP.push(p); };
+  if (kind === 'dew') {
+    const n = reduced ? 8 : 23;
+    for (let i = 0; i < n; i++) {
+      const life = rand(1.35, 2.5);
+      push({ kind: 'dew', age: 0, life, max: life, x: rand(W * .04, W * .96), y: rand(-H * .07, H * .18), vx: rand(-18, 18), vy: rand(150, 300), r: rand(2.3, 5.4), hue: rand(38, 54), sway: rand(10, 34), seed: rand(TAU) });
+    }
+  } else if (kind === 'feed') {
+    const n = reduced ? 10 : 34, spread = Math.min(W * .47, 680);
+    for (let i = 0; i < n; i++) {
+      const life = rand(1.6, 3.2), x0 = W * .5 + rand(-spread, spread);
+      push({ kind: 'feed', age: 0, life, max: life, x: x0, x0, y: sillY + rand(-8, 36), vy: rand(34, 90), amp: rand(10, 32), freq: rand(3.2, 7.4), ph: rand(TAU), r: rand(2.4, 6.2), hue: Math.random() < .52 ? rand(38, 54) : rand(140, 172), wind: rand(-5, 8) });
+    }
+  } else if (kind === 'shake') {
+    const n = reduced ? 8 : 36;
+    for (let i = 0; i < n; i++) {
+      const ang = rand(-.42, .42), dir = Math.random() < .5 ? -1 : 1, sp = rand(360, 800), life = rand(.36, .72);
+      push({ kind: 'streak', age: 0, life, max: life, x: rand(0, W), y: rand(H * .05, H * .93), vx: dir * Math.cos(ang) * sp, vy: Math.sin(ang) * sp, r: rand(1.5, 3.4), hue: Math.random() < .22 ? rand(188, 208) : rand(36, 54), len: rand(22, 70) });
+    }
+  }
+  const cls = 'fx-' + kind;
+  document.body.classList.add(cls);
+  clearTimeout(R.fxTimers[kind]);
+  R.fxTimers[kind] = setTimeout(() => document.body.classList.remove(cls), kind === 'shake' ? 640 : 1250);
+}
+
+function resetStageFx() {
+  R.stageP = []; R.fxTimers = {};
+  document.body.classList.remove('fx-dew', 'fx-feed', 'fx-shake');
+  if (R.stageCtx && R.SW && R.SH) R.stageCtx.clearRect(0, 0, R.SW, R.SH);
+}
+
+function renderStage(now) {
+  const c = R.stageCtx; if (!c || !R.SW || !R.SH) return;
+  const W = R.SW, H = R.SH;
+  const dt = Math.min(.05, Math.max(0, (now - (R.stageLast || now)) / 1000));
+  R.stageLast = now;
+  c.clearRect(0, 0, W, H);
+  if (!R.started || document.hidden) return;
+  const t = now / 1000, phase = document.body.dataset.phase || 'dusk';
+  const vis = R.stageReduced ? .42 : 1;
+  const ptr = R.stagePointer;
+  const ptrHot = ptr.t > 0 && (performance.now() - ptr.t) < 900;
+  c.save();
+  c.globalCompositeOperation = 'lighter';
+
+  // 1 · 永远在飘的浮尘与虚焦光斑：它们不属于瓶子，而属于这间屋子
+  for (const m of R.stageMotes) {
+    m.y -= m.rise * dt;
+    m.x += Math.sin(t * .34 * m.sway + m.ph) * m.swayAmp * dt + m.drift * dt;
+    if (m.y < -m.r * 2.6) { m.y = H + m.r * 2.6; m.x = rand(0, W); }
+    if (m.x < -m.r * 2.6) m.x = W + m.r * 2.6; else if (m.x > W + m.r * 2.6) m.x = -m.r * 2.6;
+    let ox = 0, oy = 0;
+    if (ptrHot) {
+      const ax = m.x - ptr.x, ay = m.y - ptr.y, d = Math.hypot(ax, ay);
+      if (d < 200 && d > 1) { const f = (1 - d / 200) * (m.bokeh ? 20 : 34); ox = ax / d * f; oy = ay / d * f; }
+    }
+    const tw = .55 + .45 * Math.sin(t * m.tw + m.ph);
+    let a = m.a * tw * vis;
+    if (phase === 'day') a *= .56; else if (phase === 'night') a *= 1.12;
+    c.globalAlpha = Math.max(0, Math.min(1, a));
+    drawGlow(c, m.x + ox, m.y + oy, m.hue, m.r);
+  }
+
+  // 2 · 工具反应粒子
+  for (let i = R.stageP.length - 1; i >= 0; i--) {
+    const p = R.stageP[i];
+    p.age += dt;
+    if (p.age >= p.life) { R.stageP.splice(i, 1); continue; }
+    const f = p.age / p.life, fade = Math.sin(Math.PI * Math.min(1, f));
+    if (p.kind === 'dew') {
+      p.vy += 95 * dt;
+      p.x += (p.vx + Math.sin(p.age * 4 + p.seed) * p.sway) * dt;
+      p.y += p.vy * dt;
+      const a = Math.pow(fade, .55);
+      c.globalAlpha = Math.min(1, a * .95);
+      c.strokeStyle = `hsla(${p.hue},100%,82%,${(a * .42).toFixed(3)})`;
+      c.lineWidth = Math.max(1, p.r * .34);
+      c.lineCap = 'round';
+      c.beginPath(); c.moveTo(p.x, p.y); c.lineTo(p.x - p.vx * .03, p.y - p.vy * .05); c.stroke();
+      drawGlow(c, p.x, p.y, p.hue, p.r * (1 + .22 * Math.sin(p.age * 10 + p.seed)));
+    } else if (p.kind === 'feed') {
+      p.y -= p.vy * dt * (.82 + .3 * Math.sin(p.age * 2.1 + p.ph));
+      p.x = p.x0 + Math.sin(p.age * p.freq + p.ph) * p.amp + p.age * p.wind;
+      c.globalAlpha = Math.min(1, fade * .86);
+      drawGlow(c, p.x, p.y, p.hue, p.r * (.86 + .18 * Math.sin(p.age * 7 + p.ph)));
+    } else if (p.kind === 'streak') {
+      p.x += p.vx * dt; p.y += p.vy * dt;
+      const a = Math.pow(1 - f, 1.35);
+      c.globalAlpha = Math.min(1, a * .82);
+      c.strokeStyle = `hsla(${p.hue},96%,82%,${a.toFixed(3)})`;
+      c.lineWidth = p.r; c.lineCap = 'round';
+      c.beginPath(); c.moveTo(p.x, p.y); c.lineTo(p.x - p.vx / 710 * p.len, p.y - p.vy / 710 * p.len); c.stroke();
+      drawGlow(c, p.x, p.y, p.hue, p.r * 2.4);
+    }
+  }
+  c.restore();
+}
+
 function buildDecor() {
   R.stars = []; R.moss = [];
   const W = R.W, H = R.H, sc = W / 420;
@@ -1076,6 +1227,7 @@ function resizeCanvas() {
     for (const p of R.sparks) { p.x *= sx; p.y *= sy; }
   }
   buildDecor();
+  if (R.stage) resizeStage();
 }
 
 function render() {
@@ -1728,6 +1880,7 @@ function doDew(x, y, first) {
   if (S.dew.length >= DEW_CAP) S.dew.shift();
   S.dew.push({ id: S.nextDew++, x: x + rand(-9, 9), y: y + rand(-8, 8), ttl: rand(16, 26), max: 26, vy: rand(3, 8), phase: rand(TAU), hue: rand(38, 54), size: rand(.8, 1.3) });
   spawnSparks(x, y, 2, 46, 14);
+  stageReact('dew');
   Sfx.play('dew');
   S.stats.dewSown = (S.stats.dewSown || 0) + 1;
   noteEvent('player-dew', '观察者洒下了一捧光露。细碎的金色落下来，整个瓶子都亮了亮。', 16);
@@ -1744,6 +1897,7 @@ function doFeed(x, y) {
   if (S.dust.length > FOOD_CAP + 30) S.dust.splice(0, S.dust.length - FOOD_CAP - 30);
   S.stats.moss = Math.min(1.4, S.stats.moss + .16);
   spawnSparks(x, y, 14, 48, 55);
+  stageReact('feed');
   Sfx.play('feed');
   S.stats.fed = (S.stats.fed || 0) + 1;
   noteEvent('player-feed', '观察者投下一枚养料。苔藓悄悄舒展开来，瓶里多了一些可以分食的光。', 18);
@@ -1761,6 +1915,7 @@ function doShake() {
     spawnSparks(a.x, a.y, 2, a.genes.hue + a.hueOff, 36);
   }
   const p = randPoint(.5); spawnSparks(p.x, p.y, 18, rand(38, 56), 70);
+  stageReact('shake');
   Sfx.play('shake');
   S.stats.shakes = (S.stats.shakes || 0) + 1;
   noteEvent('player-shake', '观察者轻轻摇了摇瓶子。满瓶星火飞散，居民们四散奔逃——请慢一点，它们会害怕。', 24);
@@ -1916,6 +2071,7 @@ function openResetModal() {
 function closeModal() { const modal = $('modal'); if (modal) modal.hidden = true; R.modalOpen = false; wakeUi(); }
 function startFresh() {
   R.dragging = false; R.pointer = null; hideTip(); R.focusSp = null; R.sparks = []; R.acc = 0; R.dewAcc = 0;
+  resetStageFx();
   R.lastEntryId = null; R.speciesKey = ''; R.paused = false;
   R.followId = null; R.followName = ''; R.bioId = null; R.lastJournalKey = ''; R.lastLivesKey = ''; R.rightTab = 'chron';
   resetOverlayUi();
@@ -2033,6 +2189,10 @@ function bindUi() {
   });
   ['pointermove', 'pointerdown', 'wheel'].forEach(ev => window.addEventListener(ev, noteActivity, { passive: true }));
   window.addEventListener('keydown', noteActivity);
+  // v2.1：整屏光尘对指针有轻微趋避，像屋里的浮尘真的被你的手拂动
+  const trackStagePointer = e => { R.stagePointer.x = e.clientX; R.stagePointer.y = e.clientY; R.stagePointer.t = performance.now(); };
+  window.addEventListener('pointermove', trackStagePointer, { passive: true });
+  window.addEventListener('pointerdown', trackStagePointer, { passive: true });
 
   $('btnSound').addEventListener('click', () => {
     S.settings.sound = !(S.settings.sound !== false);
@@ -2151,12 +2311,16 @@ function loop(now) {
     syncHud(false);
     if (R.started) refreshTip();
   }
+  renderStage(now);
   if (R.started && now - R.lastSave > 4000) { saveGame(); R.lastSave = now; }
   Sfx.tick();
 }
 
 function init() {
   R.canvas = $('world'); R.ctx = R.canvas.getContext('2d');
+  R.stage = $('stageFx'); R.stageCtx = R.stage ? R.stage.getContext('2d') : null;
+  R.stageReduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  R.stageMotes = []; R.stageP = []; R.stageLast = 0;
   resizeCanvas();
   const saved = loadGame();
   if (saved) {
@@ -2199,10 +2363,11 @@ function init() {
         tool: R.tool, paused: R.paused, speed: R.speed,
         uiOpen: R.uiOpen, timeCardOpen: R.timeCardOpen, uiIdle: document.body.classList.contains('ui-idle'),
         phase: document.body.dataset.phase || '',
+        stageMotes: R.stageMotes.length, stageParticles: R.stageP.length, stageW: R.SW, stageH: R.SH, sillY: Math.round(R.sillY),
       };
     },
     saveGame, setTool, setSpeed, togglePause, startFresh, openBio, closeBio, toggleFollow, setRightTab, checkJournal, JOURNAL,
-    openDrawer, closeDrawer, toggleDrawer, setTimeCard, toggleTimeCard, wakeUi, rippleAt,
+    openDrawer, closeDrawer, toggleDrawer, setTimeCard, toggleTimeCard, wakeUi, rippleAt, stageReact, renderStage, resizeStage,
     feed(x, y) { doFeed(x, y); }, dew(x, y) { for (let i = 0; i < 5; i++) doDew(x, y, i === 0); }, shake() { doShake(); },
   };
 }

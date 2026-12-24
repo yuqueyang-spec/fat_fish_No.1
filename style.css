@@ -919,3 +919,316 @@ body.is-opening .intro.is-leaving { transform: scale(1.055); filter: blur(7px); 
   .topbar, .dock, .center, .side.drawer, .time-pill, .nav-pill, .wake-orb, .drawer-close, .intro.is-leaving { transition-duration: .01ms !important; }
   body.is-opening .app, body.is-opening .topbar, body.is-opening .dock, .now.time-card { animation-duration: .01ms !important; }
 }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   2.1 · 暮色窗台 —— 瓶子不再是页面里的插图，而是搁在真实窗台上的那一只
+   三层景深：① 窗外四时 ② 逆光的瓶与瓶中生态 ③ 窗台木面、旧手账与黄铜星盘
+   ══════════════════════════════════════════════════════════════════════════ */
+
+:root {
+  --bottle-bottom: 85vh;
+  --tw-sill: calc(var(--bottle-bottom) - clamp(22px, 4.2vh, 42px));
+  --tw-pool: 255, 184, 124;
+  --tw-pool-a: .2;
+  --tw-stars-o: .28;
+  --tw-cloud-o: .95;
+  --tw-birds-o: .44;
+  --tw-birds: #140d17;
+  --tw-hill-far: #2e2238;
+  --tw-hill-near: #120d19;
+  --tw-branch: #0c0a12;
+  --tw-blossom: #f3c2b1;
+  --tw-beam-rgb: 255, 173, 122;
+  --tw-beam-a: .07;
+}
+
+/* ── 四时：只换 CSS 变量，opacity / fill / stroke 自己慢慢过渡 ── */
+body[data-phase="dusk"], body:not([data-phase]) {
+  --tw-stars-o: .3; --tw-cloud-o: .95; --tw-birds-o: .46;
+  --tw-birds: #160c17; --tw-hill-far: #30233a; --tw-hill-near: #130d19;
+  --tw-branch: #0c0910; --tw-blossom: #f3bfb0;
+  --tw-beam-rgb: 255, 170, 118; --tw-beam-a: .085;
+}
+body[data-phase="dawn"] {
+  --tw-stars-o: .16; --tw-cloud-o: .86; --tw-birds-o: .5;
+  --tw-birds: #26313c; --tw-hill-far: #3f4857; --tw-hill-near: #1a202b;
+  --tw-branch: #1d171d; --tw-blossom: #ffe0c3;
+  --tw-beam-rgb: 255, 204, 154; --tw-beam-a: .095;
+}
+body[data-phase="day"] {
+  --tw-stars-o: .06; --tw-cloud-o: .72; --tw-birds-o: .62;
+  --tw-birds: #2b4249; --tw-hill-far: #5e8b8f; --tw-hill-near: #27434a;
+  --tw-branch: #27361f; --tw-blossom: #fff5d9;
+  --tw-beam-rgb: 255, 247, 208; --tw-beam-a: .13;
+}
+body[data-phase="night"] {
+  --tw-stars-o: .94; --tw-cloud-o: .34; --tw-birds-o: .12;
+  --tw-birds: #050b18; --tw-hill-far: #0c2135; --tw-hill-near: #050f1a;
+  --tw-branch: #03060c; --tw-blossom: #ddeafb;
+  --tw-beam-rgb: 149, 188, 255; --tw-beam-a: .055;
+}
+
+.scenery {
+  position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none;
+  background:
+    radial-gradient(ellipse 115% 95% at 50% 46%, #161c27 0%, #0a0e17 58%, #04060b 100%);
+  transition: filter .85s ease;
+}
+.scenery > *, .tw-sky > * { pointer-events: none; }
+
+/* ── 窗框：深色老木的圆弧上沿 ── */
+.tw-window {
+  --tw-radius: clamp(122px, 19vw, 330px);
+  --tw-frame: clamp(9px, 1vw, 15px);
+  position: absolute; left: 50%; transform: translateX(-50%);
+  width: min(84vw, 1220px);
+  top: clamp(56px, 8.4vh, 88px);
+  bottom: calc(100% - var(--tw-sill) - 18px);
+  padding: var(--tw-frame);
+  border-radius: var(--tw-radius) var(--tw-radius) 6px 6px;
+  background:
+    linear-gradient(135deg, rgba(255, 228, 190, .16), transparent 19%),
+    linear-gradient(90deg, #160e0b 0%, #3d281b 9%, #1e1410 37%, #322016 70%, #24160f 90%, #100a09 100%);
+  box-shadow:
+    0 0 0 1px rgba(255, 220, 170, .12),
+    inset 0 1px 0 rgba(255, 232, 196, .2),
+    inset 0 0 0 1px rgba(255, 225, 185, .09),
+    0 28px 80px rgba(0, 0, 0, .62),
+    0 0 140px rgba(0, 0, 0, .45);
+}
+.tw-sky {
+  position: absolute; inset: var(--tw-frame); overflow: hidden;
+  border-radius:
+    calc(var(--tw-radius) - var(--tw-frame))
+    calc(var(--tw-radius) - var(--tw-frame)) 3px 3px;
+  background: #070c17; isolation: isolate;
+}
+.tw-sky::after {
+  content: ""; position: absolute; inset: 0; z-index: 10; border-radius: inherit;
+  box-shadow: inset 0 0 66px rgba(0, 0, 0, .55), inset 0 0 0 1px rgba(208, 234, 238, .14);
+}
+
+/* ── 四时天色：四层整幅天空交叉淡入（渐变不能过渡，透明度可以） ── */
+.tw-wash { position: absolute; inset: 0; opacity: 0; transition: opacity 2.6s ease; }
+.tw-wash.w-dusk {
+  background:
+    radial-gradient(circle at 84% 74%, #fff0c9 0px, #ffc78f clamp(9px, 1.2vw, 16px), rgba(255, 169, 112, .7) clamp(16px, 2.3vw, 30px), rgba(247, 145, 107, .19) clamp(56px, 7vw, 92px), transparent clamp(150px, 19vw, 245px)),
+    radial-gradient(ellipse 48% 22% at 50% 100%, rgba(255, 170, 120, .38), transparent 72%),
+    linear-gradient(180deg, #0d1228 0%, #2a2547 38%, #693a54 68%, #be7562 92%, #e19a77 100%);
+}
+.tw-wash.w-dawn {
+  background:
+    radial-gradient(circle at 16% 78%, #fff4d9 0px, #ffdc9f clamp(10px, 1.2vw, 16px), rgba(255, 187, 131, .68) clamp(18px, 2.4vw, 32px), rgba(247, 160, 135, .21) clamp(60px, 7vw, 96px), transparent clamp(160px, 20vw, 250px)),
+    radial-gradient(ellipse 52% 24% at 48% 100%, rgba(255, 189, 138, .44), transparent 72%),
+    linear-gradient(180deg, #0e2639 0%, #244a60 34%, #8f757f 66%, #e9a98f 88%, #f7c796 100%);
+}
+.tw-wash.w-day {
+  background:
+    radial-gradient(circle at 74% 23%, #fffdf0 0px, #fff2c4 clamp(15px, 1.8vw, 24px), rgba(255, 243, 201, .58) clamp(30px, 3.6vw, 54px), rgba(255, 249, 222, .14) clamp(70px, 9vw, 130px), transparent clamp(170px, 23vw, 310px)),
+    radial-gradient(ellipse 52% 22% at 50% 100%, rgba(255, 241, 201, .36), transparent 70%),
+    linear-gradient(180deg, #2e6a85 0%, #5b9eac 38%, #9ac6b9 70%, #d9e2c2 100%);
+}
+.tw-wash.w-night {
+  background:
+    radial-gradient(circle at 72% 27%, #ffffff 0px, #eff6ff clamp(9px, 1.15vw, 15px), rgba(207, 230, 255, .72) clamp(15px, 1.9vw, 23px), rgba(171, 206, 255, .16) clamp(50px, 6.5vw, 86px), transparent clamp(150px, 18vw, 238px)),
+    radial-gradient(ellipse 46% 40% at 12% 32%, rgba(114, 148, 236, .22), transparent 70%),
+    radial-gradient(ellipse 52% 24% at 50% 100%, rgba(115, 163, 208, .22), transparent 72%),
+    linear-gradient(180deg, #030817 0%, #07142e 36%, #0c2744 70%, #1a415d 100%);
+}
+body:not([data-phase]) .tw-wash.w-dusk, body[data-phase="dusk"] .tw-wash.w-dusk,
+body[data-phase="dawn"] .tw-wash.w-dawn, body[data-phase="day"] .tw-wash.w-day,
+body[data-phase="night"] .tw-wash.w-night { opacity: 1; }
+
+/* ── 星、云、远山、飞鸟 ── */
+.tw-stars {
+  position: absolute; inset: -12%; z-index: 1; opacity: var(--tw-stars-o);
+  transition: opacity 2.4s ease; mix-blend-mode: screen;
+  background-image:
+    radial-gradient(1.2px 1.2px at 18px 26px, rgba(255,255,255,.92), transparent 62%),
+    radial-gradient(1px 1px at 144px 88px, rgba(224,236,255,.8), transparent 62%),
+    radial-gradient(1.4px 1.4px at 231px 168px, rgba(255,247,230,.84), transparent 62%),
+    radial-gradient(.9px .9px at 84px 202px, rgba(255,255,255,.62), transparent 62%),
+    radial-gradient(1px 1px at 191px 46px, rgba(240,224,255,.72), transparent 62%),
+    radial-gradient(1.3px 1.3px at 337px 114px, rgba(224,240,255,.72), transparent 62%),
+    radial-gradient(.9px .9px at 42px 132px, rgba(255,255,255,.7), transparent 62%),
+    radial-gradient(1.1px 1.1px at 286px 228px, rgba(255,246,220,.74), transparent 62%);
+  background-size: 260px 240px, 320px 286px, 410px 350px, 290px 310px, 370px 330px, 480px 390px, 250px 270px, 430px 360px;
+  animation: twStarDrift 90s ease-in-out infinite alternate;
+}
+.tw-cloud {
+  position: absolute; z-index: 2; height: 24%;
+  opacity: var(--tw-cloud-o); transition: opacity 2.4s ease;
+  filter: blur(15px); mix-blend-mode: screen;
+  background:
+    radial-gradient(ellipse 28% 46% at 22% 58%, rgba(243, 232, 225, .44), transparent 72%),
+    radial-gradient(ellipse 36% 58% at 47% 45%, rgba(243, 232, 225, .36), transparent 72%),
+    radial-gradient(ellipse 28% 44% at 73% 58%, rgba(243, 232, 225, .32), transparent 72%);
+}
+.tw-cloud-a { left: -8%; top: 12%; width: 58%; animation: twCloudA 46s ease-in-out infinite alternate; }
+.tw-cloud-b { right: -14%; top: 29%; width: 54%; height: 20%; opacity: calc(var(--tw-cloud-o) * .78); animation: twCloudB 58s ease-in-out infinite alternate; }
+.tw-cloud-c { left: 7%; top: 43%; width: 43%; height: 16%; opacity: calc(var(--tw-cloud-o) * .58); animation: twCloudC 50s ease-in-out infinite alternate; }
+.tw-hills { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 38%; z-index: 3; display: block; }
+.tw-hill-far { fill: var(--tw-hill-far); transition: fill 2.4s ease; }
+.tw-hill-near { fill: var(--tw-hill-near); transition: fill 2.4s ease; }
+
+.tw-beam {
+  position: absolute; z-index: 4; mix-blend-mode: screen; filter: blur(16px);
+  background: linear-gradient(90deg, transparent 0%, rgba(var(--tw-beam-rgb), var(--tw-beam-a)) 38%, rgba(var(--tw-beam-rgb), calc(var(--tw-beam-a) * 1.55)) 54%, rgba(var(--tw-beam-rgb), var(--tw-beam-a)) 68%, transparent 100%);
+  animation: twBeamSway 16s ease-in-out infinite alternate;
+}
+.tw-beam-a { left: 13%; top: -34%; width: 20%; height: 150%; transform: rotate(24deg); }
+.tw-beam-b { left: 57%; top: -34%; width: 9%; height: 150%; transform: rotate(25deg); opacity: .6; animation-duration: 21s; animation-direction: alternate-reverse; }
+
+.tw-birds {
+  position: absolute; right: 11%; top: 12%; width: clamp(58px, 6.4vw, 104px); height: auto; z-index: 4;
+  opacity: var(--tw-birds-o); transition: opacity 2.4s ease;
+  animation: twBirds 36s ease-in-out infinite alternate;
+}
+.tw-birds path { fill: none; stroke: var(--tw-birds); stroke-width: 1.7; stroke-linecap: round; transition: stroke 2.4s ease; }
+
+/* ── 伸进窗里的花枝剪影 ── */
+.tw-branch {
+  position: absolute; left: -1.5%; top: 3.5%; width: 51%; height: auto; z-index: 5; overflow: visible;
+  filter: drop-shadow(0 6px 10px rgba(0, 0, 0, .26));
+}
+.tw-branch path { stroke: var(--tw-branch); stroke-width: 4.2; stroke-linecap: round; stroke-linejoin: round; transition: stroke 2.4s ease; }
+.tw-branch .tw-branch-main { stroke-width: 5.8; }
+.tw-branch .tw-branch-twigline { stroke-width: 2.4; opacity: .82; }
+.tw-blossom circle { fill: var(--tw-blossom); opacity: .82; transition: fill 2.4s ease; }
+.tw-blossom g:nth-child(3n) { opacity: .58; }
+.tw-blossom g:nth-child(4n) { opacity: .42; }
+
+.tw-glare {
+  position: absolute; inset: 0; z-index: 6; mix-blend-mode: screen;
+  background:
+    linear-gradient(118deg, rgba(255, 255, 255, .095) 0%, rgba(255, 255, 255, .025) 11%, transparent 23%, transparent 77%, rgba(198, 231, 241, .055) 100%);
+}
+.tw-mullion { position: absolute; z-index: 8; background: linear-gradient(90deg, #1b110c, #412a1c 36%, #2a1a12 68%, #130c0a); box-shadow: 0 0 16px rgba(0, 0, 0, .38), inset 0 0 0 1px rgba(255, 224, 180, .07); }
+.tw-mullion-v { left: 50%; top: 0; bottom: 0; width: clamp(6px, .68vw, 10px); transform: translateX(-50%); }
+.tw-mullion-h { left: 0; right: 0; top: 44%; height: clamp(5px, .52vw, 8px); background: linear-gradient(180deg, #412a1c, #2a1a12 46%, #150d0a); }
+
+/* ── 木窗台：接住从瓶里漏出来的那一圈焦散 ── */
+.tw-sill {
+  position: absolute; left: 0; right: 0; top: var(--tw-sill); bottom: 0; z-index: 3; overflow: hidden;
+  background:
+    radial-gradient(ellipse 48% 68% at 50% 0%, rgba(var(--tw-pool), var(--tw-pool-a)), transparent 70%),
+    linear-gradient(180deg, #3e2c23 0%, #281d1d 19%, #17151b 48%, #0a0b11 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 228, 190, .27), 0 -18px 36px rgba(0, 0, 0, .42);
+  transition: filter .85s ease, background .85s ease;
+}
+.tw-sill::before {
+  content: ""; position: absolute; left: 0; right: 0; top: 0; height: clamp(18px, 3vh, 30px);
+  background: linear-gradient(180deg, rgba(255, 226, 190, .19), rgba(255, 203, 160, .05) 36%, transparent);
+}
+.tw-sill-lip {
+  position: absolute; left: 0; right: 0; top: 0; height: 1.5px; z-index: 2;
+  background: linear-gradient(90deg, transparent, rgba(255, 223, 180, .34) 18%, rgba(255, 235, 205, .58) 50%, rgba(255, 223, 180, .34) 82%, transparent);
+}
+.tw-glow {
+  position: absolute; left: 50%; top: -12%; width: min(1150px, 104vw); height: 175%; z-index: 1;
+  transform: translateX(-50%); opacity: .72;
+  background:
+    radial-gradient(ellipse 32% 39% at 50% 5%, rgba(var(--tw-pool), calc(var(--tw-pool-a) * 2.1)), rgba(var(--tw-pool), calc(var(--tw-pool-a) * .55)) 53%, transparent 78%);
+  filter: blur(12px); mix-blend-mode: screen;
+  transition: opacity .8s ease, transform 1.2s ease, filter .8s ease;
+}
+.tw-sill-grain {
+  position: absolute; inset: 0; z-index: 2; opacity: .42; mix-blend-mode: overlay;
+  background-image:
+    repeating-linear-gradient(90deg, transparent 0 43px, rgba(255, 235, 214, .045) 44px, transparent 46px 89px, rgba(0, 0, 0, .16) 91px, transparent 94px 148px),
+    radial-gradient(ellipse 70% 26% at 50% 0%, rgba(0, 0, 0, .28), transparent 76%);
+}
+.tw-prop { position: absolute; z-index: 4; pointer-events: none; filter: drop-shadow(0 14px 15px rgba(0, 0, 0, .48)); }
+.tw-book { left: clamp(18px, 3.6vw, 58px); bottom: clamp(10px, 2.4vh, 26px); width: clamp(190px, 22vw, 330px); height: auto; transform: rotate(-1.2deg); opacity: .94; }
+.tw-brass { right: clamp(18px, 3.4vw, 56px); bottom: clamp(10px, 2.4vh, 26px); width: clamp(138px, 15.3vw, 222px); height: auto; transform: rotate(2deg); opacity: .88; }
+
+/* ── 四时调色与暗角 ── */
+.tw-grade { position: absolute; inset: 0; z-index: 5; opacity: 0; transition: opacity 2.6s ease; mix-blend-mode: screen; }
+.tw-grade.g-dusk { background: radial-gradient(ellipse 72% 56% at 50% 64%, rgba(255, 152, 102, .16), transparent 70%); }
+.tw-grade.g-dawn { background: radial-gradient(ellipse 72% 56% at 50% 64%, rgba(255, 198, 150, .15), transparent 70%); }
+.tw-grade.g-day { background: radial-gradient(ellipse 72% 56% at 50% 56%, rgba(202, 235, 217, .13), transparent 72%); }
+.tw-grade.g-night { background: radial-gradient(ellipse 72% 58% at 50% 60%, rgba(92, 132, 233, .13), transparent 72%); }
+body:not([data-phase]) .tw-grade.g-dusk, body[data-phase="dusk"] .tw-grade.g-dusk,
+body[data-phase="dawn"] .tw-grade.g-dawn, body[data-phase="day"] .tw-grade.g-day,
+body[data-phase="night"] .tw-grade.g-night { opacity: 1; }
+.tw-vignette {
+  position: absolute; inset: 0; z-index: 6;
+  background:
+    radial-gradient(ellipse 86% 80% at 50% 48%, transparent 46%, rgba(2, 4, 9, .5) 100%),
+    linear-gradient(180deg, rgba(2, 4, 9, .24) 0%, transparent 16%, transparent 86%, rgba(2, 4, 9, .36) 100%);
+}
+.tw-scene-grain {
+  position: absolute; inset: 0; z-index: 7; opacity: .075; mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* ── 整屏光尘：上一张独立的透明画布盖在瓶子之上 ── */
+.stage-fx { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 50; pointer-events: none; display: block; }
+
+/* ── 瓶底桌上焦散：一圈一圈被玻璃揉皱的光 ── */
+.bottle-caustics {
+  position: absolute; left: 50%; bottom: clamp(-102px, -9.8vh, -64px); z-index: 0;
+  width: calc(var(--bw) * 1.6); height: clamp(72px, 11.5vh, 120px);
+  transform: translateX(-50%); pointer-events: none; opacity: .62; mix-blend-mode: screen;
+  background: repeating-radial-gradient(ellipse 74% 115% at 50% -12%,
+    rgba(255, 226, 178, 0) 0 12px, rgba(255, 219, 164, .26) 16px 19px, rgba(255, 226, 180, 0) 24px 40px);
+  filter: blur(7px);
+  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, .95) 0%, rgba(0, 0, 0, .52) 48%, transparent 94%);
+  mask-image: linear-gradient(180deg, rgba(0, 0, 0, .95) 0%, rgba(0, 0, 0, .52) 48%, transparent 94%);
+  animation: twCaustics 8.5s ease-in-out infinite alternate;
+  transition: opacity .9s ease, filter .9s ease;
+}
+
+/* ── 工具反应：不是按钮亮了，是整间屋子回应你 ── */
+body.fx-dew .tw-sill { filter: brightness(1.2) saturate(1.07); }
+body.fx-dew .tw-glow { opacity: 1; filter: blur(12px) brightness(1.45); transform: translateX(-50%) scale(1.04); }
+body.fx-dew .tw-sill-lip { box-shadow: 0 0 24px 4px rgba(255, 216, 160, .42); }
+body.fx-feed .tw-sill { filter: brightness(1.11) saturate(1.06); }
+body.fx-feed .tw-glow { opacity: .95; filter: blur(12px) hue-rotate(-9deg) brightness(1.36); transform: translateX(-50%) scale(1.08); }
+body.fx-shake .scenery { animation: twTremor .56s cubic-bezier(.36, .07, .19, .97) both; }
+
+@keyframes twStarDrift { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-18px, 9px, 0); } }
+@keyframes twCloudA { from { transform: translate3d(-3%, 0, 0); } to { transform: translate3d(7%, 1.5%, 0); } }
+@keyframes twCloudB { from { transform: translate3d(4%, 0, 0); } to { transform: translate3d(-6%, -2%, 0); } }
+@keyframes twCloudC { from { transform: translate3d(-2%, 1%, 0); } to { transform: translate3d(8%, -1%, 0); } }
+@keyframes twBeamSway { from { opacity: .62; filter: blur(16px); } to { opacity: 1; filter: blur(20px); } }
+@keyframes twBirds { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-22px, -9px, 0); } }
+@keyframes twCaustics {
+  from { opacity: .45; transform: translateX(-50%) scale(.975) skewX(-4deg); filter: blur(7px) brightness(.9); }
+  to { opacity: .76; transform: translateX(-50%) scale(1.025) skewX(4deg); filter: blur(8px) brightness(1.12); }
+}
+@keyframes twTremor {
+  10% { transform: translate3d(-5px, 2px, 0) rotate(-.35deg); }
+  22% { transform: translate3d(6px, -3px, 0) rotate(.35deg); }
+  36% { transform: translate3d(-5px, 2px, 0) rotate(-.25deg); }
+  50% { transform: translate3d(4px, -2px, 0) rotate(.22deg); }
+  64% { transform: translate3d(-3px, 1px, 0) rotate(-.15deg); }
+  80% { transform: translate3d(2px, -1px, 0) rotate(.1deg); }
+  100% { transform: none; }
+}
+
+@media (max-width: 1179px) {
+  .tw-prop { display: none; }
+}
+@media (max-width: 900px) {
+  .tw-window { width: calc(100vw - 20px); }
+  .tw-branch { width: 55%; top: 3%; }
+}
+@media (max-width: 760px) {
+  .tw-window { left: 0; transform: none; width: 100vw; top: 46px; --tw-frame: 7px; --tw-radius: clamp(96px, 31vw, 160px); }
+  .tw-branch { width: 58%; top: 2%; left: -1%; }
+  .tw-birds { width: 52px; right: 8%; top: 10%; }
+  .tw-cloud { filter: blur(11px); }
+  .tw-mullion-h { display: none; }
+  .tw-mullion-v { width: 5px; }
+  .tw-beam-a { left: 9%; width: 24%; }
+  .tw-beam-b { left: 61%; width: 11%; }
+  .bottle-caustics { bottom: -66px; width: calc(var(--bw) * 1.2); height: 68px; }
+  .tw-vignette { background: radial-gradient(ellipse 95% 85% at 50% 48%, transparent 52%, rgba(2, 4, 9, .46) 100%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tw-stars, .tw-cloud, .tw-beam, .tw-birds, .bottle-caustics { animation: none !important; }
+  .tw-wash, .tw-grade, .tw-stars, .tw-cloud, .tw-birds path, .tw-branch path, .tw-blossom circle, .tw-hill-far, .tw-hill-near { transition-duration: .2s !important; }
+  body.fx-shake .scenery { animation: none !important; }
+}
