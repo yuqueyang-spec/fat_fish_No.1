@@ -153,7 +153,7 @@ function speciationLine(oldG, newG) {
 /* ═══════════════════════ 运行时常量与全局状态 ═══════════════════════ */
 let S = null; // 可序列化的瓶中世界（会写进 localStorage）
 const R = {   // 运行时资源（不存档）
-  canvas: null, ctx: null, W: 0, H: 0, dpr: 1, cx: 0, cy: 0, rx: 0, ry: 0,
+  canvas: null, ctx: null, W: 0, H: 0, dpr: 1, cx: 0, cy: 0, rx: 0, ry: 0, geom: null,
   speed: 1, paused: false, started: false, modalOpen: false, tool: 'dew',
   acc: 0, dewAcc: 0, dragging: false, pointer: null, mouse: null,
   hoverId: null, tipAgent: null, tipTime: 0, focusSp: null,
@@ -183,13 +183,78 @@ function createSpecies(genes, name, parentName) {
   return sp;
 }
 
-function randPoint(k = 0.9, minK = 0) {
-  const a = rand(TAU), rr = Math.sqrt(rand(minK * minK, k * k));
-  return { x: R.cx + Math.cos(a) * R.rx * rr, y: R.cy + Math.sin(a) * R.ry * rr };
+/* 瓶形：圆肩、直身、平底。这里与 style.css 中 .body 的宽高比和 border-radius 对应；
+   所有居民、光尘、光露都活在这条轮廓里，而不是旧的椭圆里。 */
+const BOTTLE_PROFILE = { topX: .46, topY: .36, botX: .17, botY: .11 };
+
+function measureBottleGeometry() {
+  const w = R.W, h = R.H;
+  const rim = Math.max(8, Math.min(13, w * .025));
+  const x0 = rim, x1 = w - rim, y0 = rim, y1 = h - rim;
+  const iw = x1 - x0, ih = y1 - y0, halfW = iw / 2;
+  const topRx = Math.min(halfW, w * BOTTLE_PROFILE.topX), botRx = Math.min(halfW, w * BOTTLE_PROFILE.botX);
+  let topRy = Math.min(ih * .45, h * BOTTLE_PROFILE.topY), botRy = Math.min(ih * .45, h * BOTTLE_PROFILE.botY);
+  if (topRy + botRy > ih) { const s = ih / (topRy + botRy); topRy *= s; botRy *= s; }
+  R.geom = { x0, x1, y0, y1, iw, ih, halfW, topRx, topY: topRy, botRx, botY: botRy };
+  R.cx = w / 2; R.cy = h / 2; R.rx = halfW; R.ry = ih / 2; // rx/ry 仅保留给旧调试脚本参考，不再代表椭圆
 }
-function insideEllipse(x, y, k = 0.96) {
-  const nx = (x - R.cx) / R.rx, ny = (y - R.cy) / R.ry;
-  return nx * nx + ny * ny <= k * k;
+
+// 给定纵坐标，返回该高度处玻璃内壁的半宽
+function bottleHalfWidth(y) {
+  const g = R.geom; if (!g || y < g.y0 || y > g.y1) return 0;
+  const topEnd = g.y0 + g.topY;
+  if (y < topEnd) { const t = (topEnd - y) / g.topY; return g.halfW - g.topRx * (1 - Math.sqrt(Math.max(0, 1 - t * t))); }
+  const botStart = g.y1 - g.botY;
+  if (y > botStart) { const t = (y - botStart) / g.botY; return g.halfW - g.botRx * (1 - Math.sqrt(Math.max(0, 1 - t * t))); }
+  return g.halfW;
+}
+
+function insideBottleAt(x, y) {
+  const g = R.geom; if (!g || y < g.y0 || y > g.y1) return false;
+  return Math.abs(x - R.cx) <= bottleHalfWidth(y) + 1e-7;
+}
+
+// k < 1 时把整条轮廓向瓶心等比收缩：洒露、喂食、落点与避壁共用同一把尺
+function insideBottle(x, y, k = .96) {
+  if (!R.geom || !(k > 0)) return false;
+  return insideBottleAt(R.cx + (x - R.cx) / k, R.cy + (y - R.cy) / k);
+}
+
+// 点位于第几层“缩放轮廓”：瓶心 0，内壁 1，壁外大于 1（二分求交点）
+function bottleLevel(x, y) {
+  let hi = 1, lo = 0, guard = 0;
+  while (!insideBottle(x, y, hi) && hi < 64 && guard++ < 8) hi *= 2;
+  for (let i = 0; i < 18; i++) { const mid = (lo + hi) / 2; if (insideBottle(x, y, mid)) hi = mid; else lo = mid; }
+  return hi;
+}
+
+// 轮廓外法线：对层数场做有限差分，圆肩和底角处也能得到平滑的反弹方向
+function bottleNormal(x, y) {
+  const eps = Math.max(1.5, R.geom.halfW * .012);
+  const gx = bottleLevel(x + eps, y) - bottleLevel(x - eps, y), gy = bottleLevel(x, y + eps) - bottleLevel(x, y - eps);
+  const m = Math.hypot(gx, gy) || 1; return { x: gx / m, y: gy / m };
+}
+
+// 把过界的点沿瓶心射线拉回第 limit 层（resize / 读档迁移用）
+function fitBottlePoint(p, limit = .97) {
+  const e = bottleLevel(p.x, p.y);
+  if (e > limit) { p.x = R.cx + (p.x - R.cx) * limit / e; p.y = R.cy + (p.y - R.cy) * limit / e; }
+  return p;
+}
+
+// 旧存档里的坐标按旧椭圆生成；换成新瓶形后读档时把它们轻轻拢回轮廓内
+function settleWorldToBottle() {
+  if (!S || !R.geom) return;
+  for (const a of S.agents) { fitBottlePoint(a, .97); if (a.trail) for (const t of a.trail) fitBottlePoint(t, .97); }
+  for (const d of S.dust) fitBottlePoint(d, .94);
+  for (const d of S.dew) fitBottlePoint(d, .94);
+}
+
+// 按面积均匀地落在轮廓内：先选行再按该行半宽选横坐标，最后缩到 rr 层
+function randPoint(k = .9, minK = 0) {
+  const g = R.geom; const y = rand(g.y0, g.y1), hw = bottleHalfWidth(y);
+  const bx = R.cx + rand(-hw, hw), rr = Math.sqrt(rand(minK * minK, k * k));
+  return { x: R.cx + (bx - R.cx) * rr, y: R.cy + (y - R.cy) * rr };
 }
 
 function freshPersonName(world) {
@@ -257,7 +322,7 @@ function makeAgent(genes, spId, gen, x, y, energy, age) {
     state: 'wander', targetId: null, fear: 0, fleeAng: 0, reproCd: rand(2, 9), killCd: rand(1.5, 4.5),
     trail: [], hueOff: rand(-9, 9), wob: rand(.7, 1.3), dead: false,
   };
-  if (!insideEllipse(x, y, 0.9)) { x = R.cx + (x - R.cx) * .86; y = R.cy + (y - R.cy) * .86; a.x = x; a.y = y; }
+  if (!insideBottle(x, y, 0.9)) { fitBottlePoint(a, .88); x = a.x; y = a.y; }
   S.agents.push(a);
   return a;
 }
@@ -576,7 +641,7 @@ function simStep(dt) {
   for (let i = S.dew.length - 1; i >= 0; i--) {
     const d = S.dew[i];
     d.ttl -= dt; d.y += d.vy * dt; d.x += Math.sin(d.phase + S.time * 1.7) * 4 * dt;
-    if (d.ttl <= 0 || !insideEllipse(d.x, d.y, 0.9)) S.dew.splice(i, 1);
+    if (d.ttl <= 0 || !insideBottle(d.x, d.y, 0.9)) S.dew.splice(i, 1);
   }
   // 火花
   for (let i = R.sparks.length - 1; i >= 0; i--) {
@@ -722,7 +787,7 @@ function reproduce(a) {
   }
   const ang = rand(TAU), r = rand(6, 12) * (R.W / 420);
   let cx = a.x + Math.cos(ang) * r, cy = a.y + Math.sin(ang) * r;
-  if (!insideEllipse(cx, cy, 0.9)) { cx = R.cx + (cx - R.cx) * .86; cy = R.cy + (cy - R.cy) * .86; }
+  if (!insideBottle(cx, cy, 0.9)) { const q = fitBottlePoint({ x: cx, y: cy }, .84); cx = q.x; cy = q.y; }
   const child = makeAgent(ga, sp.id, a.gen + 1, cx, cy, 36 + rand(0, 4), 0);
   child.parentId = a.id; child.parentName = a.name;
   a.kids = (a.kids || 0) + 1;
@@ -831,8 +896,8 @@ function updateAgent(a, dt) {
   let dvx = 0, dvy = 0;
   if (hasTarget) { const dx = tx - px, dy = ty - py, m = Math.hypot(dx, dy) || 1; dvx = dx / m * desiredSpeed; dvy = dy / m * desiredSpeed; }
   // 边界：靠近瓶壁时轻轻往里收
-  const nx = (px - R.cx) / R.rx, ny = (py - R.cy) / R.ry, rr = nx * nx + ny * ny;
-  if (rr > .7) { const push = (rr - .7) * 170 * scale; dvx -= nx * push; dvy -= ny * push; }
+  const level = bottleLevel(px, py), rr = level * level;
+  if (rr > .7) { const nrm = bottleNormal(px, py); const push = (rr - .7) * 170 * scale; dvx -= nrm.x * push; dvy -= nrm.y * push; }
   // 个体间距（分离）
   for (const o of S.agents) {
     if (o === a || o.dead) continue;
@@ -843,13 +908,13 @@ function updateAgent(a, dt) {
   const resp = smooth(a.state === 'flee' ? 4.5 : (a.state === 'wander' ? 2.4 : 4.2), dt);
   a.vx += (dvx - a.vx) * resp; a.vy += (dvy - a.vy) * resp;
   a.x += a.vx * dt; a.y += a.vy * dt;
-  // 椭圆边界：投影回瓶内并反弹
-  const ex = (a.x - R.cx) / R.rx, ey = (a.y - R.cy) / R.ry, er = Math.hypot(ex, ey);
+  // 瓶壁边界：沿瓶心射线投影回轮廓内并反弹
+  const er = bottleLevel(a.x, a.y);
   if (er > .985) {
     const k = .985 / er; a.x = R.cx + (a.x - R.cx) * k; a.y = R.cy + (a.y - R.cy) * k;
-    const nln = Math.hypot(ex / R.rx, ey / R.ry) || 1; const nxn = (ex / R.rx) / nln, nyn = (ey / R.ry) / nln;
-    const dot = a.vx * nxn + a.vy * nyn;
-    if (dot > 0) { a.vx -= 1.7 * dot * nxn; a.vy -= 1.7 * dot * nyn; }
+    const nrm = bottleNormal(a.x, a.y);
+    const dot = a.vx * nrm.x + a.vy * nrm.y;
+    if (dot > 0) { a.vx -= 1.7 * dot * nrm.x; a.vy -= 1.7 * dot * nrm.y; }
     if (a.state === 'wander') a.dir += rand(-2.2, 2.2);
     if (a.state === 'flee') a.fleeAng += rand(-.9, .9);
   }
@@ -984,9 +1049,9 @@ function buildDecor() {
     const p = randPoint(.94);
     R.stars.push({ x: p.x, y: p.y, r: rand(.5, 1.5) * Math.max(.8, sc), a: rand(.12, .38), tw: rand(.4, 1.8), ph: rand(TAU), col: Math.random() < .22 ? 'rgba(255,228,180,1)' : 'rgba(180,230,225,1)' });
   }
-  for (let i = 0; i < 170; i++) {
-    const ang = Math.PI * (.14 + Math.random() * .72), rr = .64 + Math.pow(Math.random(), .65) * .32;
-    R.moss.push({ x: R.cx + Math.cos(ang) * R.rx * rr, y: R.cy + Math.sin(ang) * R.ry * rr, r: rand(.6, 2.2) * sc, a: rand(.1, .4), tw: rand(.5, 2.2), ph: rand(TAU), col: Math.random() < .18 ? 'rgba(240,208,140,1)' : 'rgba(96,224,170,1)' });
+  for (let i = 0; i < 200; i++) {
+    const y = H * rand(.79, .962), hw = bottleHalfWidth(y) * .955;
+    R.moss.push({ x: R.cx + rand(-hw, hw), y, r: rand(.6, 2.2) * sc, a: rand(.1, .4), tw: rand(.5, 2.2), ph: rand(TAU), col: Math.random() < .18 ? 'rgba(240,208,140,1)' : 'rgba(96,224,170,1)' });
   }
 }
 
@@ -999,10 +1064,10 @@ function resizeCanvas() {
   const oldW = R.W, oldH = R.H;
   const pw = Math.round(w * dpr), ph = Math.round(h * dpr);
   if (R.canvas.width !== pw || R.canvas.height !== ph) { R.canvas.width = pw; R.canvas.height = ph; }
-  R.W = w; R.H = h; R.dpr = dpr; R.cx = w / 2; R.cy = h / 2; R.rx = w / 2 - 12; R.ry = h / 2 - 12;
+  R.W = w; R.H = h; R.dpr = dpr; measureBottleGeometry();
   if (S && oldW > 0 && oldH > 0 && (oldW !== w || oldH !== h)) {
     const sx = w / oldW, sy = h / oldH;
-    const fit = p => { const ex = (p.x - R.cx) / R.rx, ey = (p.y - R.cy) / R.ry, er = Math.hypot(ex, ey); if (er > .95) { p.x = R.cx + (p.x - R.cx) * .95 / er; p.y = R.cy + (p.y - R.cy) * .95 / er; } };
+    const fit = p => fitBottlePoint(p, .95);
     for (const a of S.agents) { a.x *= sx; a.y *= sy; a.vx *= sx; a.vy *= sy; if (a.trail) for (const t of a.trail) { t.x *= sx; t.y *= sy; } fit(a); }
     for (const d of S.dust) { d.x *= sx; d.y *= sy; fit(d); }
     for (const d of S.dew) { d.x *= sx; d.y *= sy; fit(d); }
@@ -1538,7 +1603,7 @@ function updateHoverTarget(p) {
 }
 
 function doDew(x, y, first) {
-  if (!insideEllipse(x, y, .955)) return;
+  if (!insideBottle(x, y, .955)) return;
   if (S.dew.length >= DEW_CAP) S.dew.shift();
   S.dew.push({ id: S.nextDew++, x: x + rand(-9, 9), y: y + rand(-8, 8), ttl: rand(16, 26), max: 26, vy: rand(3, 8), phase: rand(TAU), hue: rand(38, 54), size: rand(.8, 1.3) });
   spawnSparks(x, y, 2, 46, 14);
@@ -1548,11 +1613,11 @@ function doDew(x, y, first) {
   checkJournal();
 }
 function doFeed(x, y) {
-  if (!insideEllipse(x, y, .955)) return;
+  if (!insideBottle(x, y, .955)) return;
   for (let i = 0; i < 14; i++) {
     const ang = rand(TAU), d = rand(4, 32) * (R.W / 420);
     let nx = x + Math.cos(ang) * d, ny = y + Math.sin(ang) * d;
-    if (!insideEllipse(nx, ny, .93)) continue;
+    if (!insideBottle(nx, ny, .93)) continue;
     S.dust.push({ id: S.nextDust++, x: nx, y: ny, phase: rand(TAU), hue: rand(36, 56), size: rand(.85, 1.35), born: S.time });
   }
   if (S.dust.length > FOOD_CAP + 30) S.dust.splice(0, S.dust.length - FOOD_CAP - 30);
@@ -1669,16 +1734,24 @@ function makePostcard() {
     const hour = hourAt(S.time);
     c.fillStyle = 'rgba(233,227,211,.78)'; c.font = '30px "SimSun", "Songti SC", serif';
     c.fillText(`第 ${dayAt(S.time)} 日 · ${periodInfo(hour).word} · ${clockStr(hour)}`, 540, 352);
-    // 瓶内快照
-    const cx = 540, cy = 745, Rr = 288;
-    c.save(); c.beginPath(); c.arc(cx, cy, Rr, 0, TAU); c.clip();
-    c.fillStyle = '#04101a'; c.fillRect(cx - Rr, cy - Rr, Rr * 2, Rr * 2);
-    const sw = R.canvas.width, sh = R.canvas.height, dw = Rr * 2, dh = dw * sh / sw;
-    c.drawImage(R.canvas, 0, 0, sw, sh, cx - Rr, cy - dh / 2, dw, dh);
+    // 瓶内快照：留影也跟随圆肩直身的瓶形，而不是把新瓶裁成旧圆窗
+    const jarPath = (x, y, w, h) => {
+      const k = w * .46, ky = h * .36, bx = w * .17, by = h * .11;
+      c.beginPath(); c.moveTo(x + k, y); c.lineTo(x + w - k, y);
+      c.ellipse(x + w - k, y + ky, k, ky, 0, -Math.PI / 2, 0); c.lineTo(x + w, y + h - by);
+      c.ellipse(x + w - bx, y + h - by, bx, by, 0, 0, Math.PI / 2); c.lineTo(x + bx, y + h);
+      c.ellipse(x + bx, y + h - by, bx, by, 0, Math.PI / 2, Math.PI); c.lineTo(x, y + ky);
+      c.ellipse(x + k, y + ky, k, ky, 0, Math.PI, Math.PI * 1.5); c.closePath();
+    };
+    const jx = 286, jy = 440, jw = 508, jh = 570;
+    jarPath(jx, jy, jw, jh); c.save(); c.clip();
+    c.fillStyle = '#04101a'; c.fillRect(jx, jy, jw, jh);
+    c.drawImage(R.canvas, 0, 0, R.canvas.width, R.canvas.height, jx, jy, jw, jh);
     c.restore();
-    c.lineWidth = 10; c.strokeStyle = 'rgba(8,18,28,.92)'; c.beginPath(); c.arc(cx, cy, Rr + 6, 0, TAU); c.stroke();
-    c.lineWidth = 2.5; c.strokeStyle = 'rgba(236,203,144,.75)'; c.beginPath(); c.arc(cx, cy, Rr + 2, 0, TAU); c.stroke();
-    c.lineWidth = 1; c.strokeStyle = 'rgba(236,203,144,.3)'; c.beginPath(); c.arc(cx, cy, Rr + 22, 0, TAU); c.stroke();
+    // 玻璃外沿：深色厚边 + 暖金细线 + 更外面的淡金描边
+    jarPath(jx, jy, jw, jh); c.lineJoin = 'round'; c.lineWidth = 12; c.strokeStyle = 'rgba(8,18,28,.92)'; c.stroke();
+    jarPath(jx, jy, jw, jh); c.lineWidth = 2.5; c.strokeStyle = 'rgba(236,203,144,.78)'; c.stroke();
+    jarPath(jx - 14, jy - 14, jw + 28, jh + 28); c.lineWidth = 1; c.strokeStyle = 'rgba(236,203,144,.28)'; c.stroke();
     // 此刻
     c.fillStyle = 'rgba(236,203,144,.75)'; c.font = '24px "SimSun", "Songti SC", serif'; c.fillText('——  瓶 中 此 刻  ——', 540, 1112);
     const e = S.chronicle[0];
@@ -1782,7 +1855,7 @@ function bindUi() {
       if (best) openBio(best.id); else toast('轻点一只居民，才能翻开它的列传。');
       return;
     }
-    if (!insideEllipse(p.x, p.y, .955)) return;
+    if (!insideBottle(p.x, p.y, .955)) return;
     if (R.tool === 'feed') { doFeed(p.x, p.y); return; }
     // 光露：按住拖动持续洒下
     R.dragging = true; R.dewAcc = 0; R.pointer = p; hideTip();
@@ -1933,6 +2006,7 @@ function init() {
   } else {
     S = blankWorld(true); populateWorld(); R.byId = new Map(S.agents.map(a => [a.id, a])); setupIntroSaved(false);
   }
+  settleWorldToBottle();
   R.sprites = new Map();
   bindUi();
   setTool('dew', true); setSpeed(1, true); applyPauseUi();
