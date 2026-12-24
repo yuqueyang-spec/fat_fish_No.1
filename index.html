@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>微光瓶 · 一只会自己写历史的瓶子</title>
+<meta name="description" content="微光瓶是一个关于演化的互动生态寓言。瓶中的每个小生物都是独立的智能体，它们觅食、结伴、追光、繁衍，并把每一次相遇写进瓶中纪年。">
+<meta name="theme-color" content="#050b13">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2308101c'/%3E%3Ccircle cx='32' cy='36' r='17' fill='none' stroke='%23eacb8a' stroke-width='2'/%3E%3Ccircle cx='32' cy='36' r='6' fill='%23ffe1a0'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div class="ambient" aria-hidden="true">
+  <i class="amb amb-a"></i>
+  <i class="amb amb-b"></i>
+  <i class="amb amb-c"></i>
+  <div class="grain"></div>
+</div>
+
+<div class="app" id="app">
+
+  <!-- ═══════════ 左栏：瓶况 ═══════════ -->
+  <aside class="side left" aria-label="瓶中此刻">
+    <header class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 44 56" fill="none">
+          <defs>
+            <linearGradient id="flaskStroke" x1="8" y1="4" x2="36" y2="52" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#f6e3b4"/><stop offset="1" stop-color="#7fd9ce"/>
+            </linearGradient>
+            <radialGradient id="flaskGlow" cx="0.5" cy="0.62" r="0.5">
+              <stop stop-color="#9cf0dd" stop-opacity=".55"/><stop offset="1" stop-color="#9cf0dd" stop-opacity="0"/>
+            </radialGradient>
+          </defs>
+          <ellipse cx="22" cy="37" rx="17" ry="15" fill="url(#flaskGlow)"/>
+          <path d="M17 5h10M18.5 5v11c0 3.6-9 8.4-9 20.5C9.5 46 15.5 51 22 51s12.5-5 12.5-14.5c0-12.1-9-16.9-9-20.5V5" stroke="url(#flaskStroke)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="22" cy="36" r="2.6" fill="#ffe8b5"/>
+          <circle cx="28.5" cy="30.5" r="1.2" fill="#9ff0dd"/>
+          <circle cx="15.5" cy="40" r="1" fill="#9ff0dd" opacity=".8"/>
+          <circle cx="25.5" cy="42.5" r=".9" fill="#ffe8b5" opacity=".8"/>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <div class="brand-eyebrow">GLOWBOTTLE</div>
+        <h1 class="brand-name">微光瓶</h1>
+      </div>
+    </header>
+    <p class="brand-tagline">一只会自己写历史的瓶子</p>
+
+    <section class="now" aria-label="瓶中时间">
+      <div class="eyebrow"><span>此刻</span><span class="eyebrow-en">IN THE BOTTLE</span></div>
+      <div class="now-main">
+        <div class="now-day"><span class="now-pre">第</span><b id="dayNum">1</b><span class="now-suf">日</span></div>
+        <div class="dial" id="dial" title="瓶子的一天"><span id="periodGlyph">暮</span></div>
+      </div>
+      <div class="now-sub"><span id="clock">19:00</span><i></i><span id="periodWord">暮色四合</span></div>
+      <div class="daybar"><i id="dayBar"></i></div>
+    </section>
+
+    <section class="stats" aria-label="生态数据">
+      <div class="stat"><b id="statPop">0</b><span>栖居</span></div>
+      <div class="stat"><b id="statSpecies">0</b><span>物种</span></div>
+      <div class="stat"><b id="statHealth">0</b><span>共生指数</span></div>
+    </section>
+
+    <section class="pulse" aria-label="种群曲线">
+      <div class="pulse-head"><span>生态脉动</span><span class="pulse-en">PULSE</span></div>
+      <canvas id="sparkline" width="480" height="72" aria-hidden="true"></canvas>
+    </section>
+
+    <section class="codex" aria-label="瓶中图鉴">
+      <div class="sec-head">
+        <h2>瓶中图鉴</h2>
+        <span class="sec-en" id="codexCount">SPECIES · 0</span>
+      </div>
+      <div class="species-list" id="speciesList" role="list"></div>
+    </section>
+
+    <footer class="side-foot">
+      <button class="ghost" id="btnSound" type="button" aria-pressed="true" title="打开或关闭瓶中的声息">
+        <span class="ico ico-on" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.2L12 18V6L7.2 9.5H4z"/><path d="M15.5 9.2a4 4 0 0 1 0 5.6M18.2 6.8a7.5 7.5 0 0 1 0 10.4"/></svg></span>
+        <span class="ico ico-off" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.2L12 18V6L7.2 9.5H4z"/><path d="M16 10l4.5 4.5M20.5 10L16 14.5"/></svg></span>
+        <span class="ghost-label">声息</span>
+      </button>
+      <button class="ghost" id="btnPostcard" type="button" title="把此刻的瓶子留成一张明信片">
+        <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3.2" y="5" width="17.6" height="14" rx="2.4"/><circle cx="8.4" cy="10" r="1.5"/><path d="M4 16.5l4.5-4 3.6 3.2 2.7-2.3 5.2 4.4"/></svg></span>
+        <span class="ghost-label">留影</span>
+      </button>
+      <button class="ghost" id="btnExport" type="button" title="把瓶中纪年导出为 Markdown 文档">
+        <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5v11M7.5 10.5L12 15l4.5-4.5M4.5 19.5h15"/></svg></span>
+        <span class="ghost-label">导出</span>
+      </button>
+      <button class="ghost" id="btnReset" type="button" title="倒掉这一瓶，另起一瓶">
+        <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12a7.5 7.5 0 0 1 12.8-5.3L19.5 8M19.5 4v4h-4M19.5 12a7.5 7.5 0 0 1-12.8 5.3L4.5 16M4.5 20v-4h4"/></svg></span>
+        <span class="ghost-label">另起</span>
+      </button>
+    </footer>
+  </aside>
+
+  <!-- ═══════════ 中央：瓶子 ═══════════ -->
+  <main class="center">
+    <div class="bottle-wrap" id="bottleWrap">
+      <div class="bottle-aura" aria-hidden="true"></div>
+      <div class="bottle" id="bottle">
+        <div class="cork" aria-hidden="true"></div>
+        <div class="neck" aria-hidden="true"></div>
+        <div class="body" id="bottleBody">
+          <canvas id="world" aria-label="微光瓶中的生态世界：按住拖动可洒下光露"></canvas>
+          <div class="glass" aria-hidden="true"></div>
+        </div>
+      </div>
+      <div class="stand" aria-hidden="true"></div>
+      <div class="bottle-tag" aria-hidden="true"><span>No. 001</span><small>瓶中纪年</small></div>
+    </div>
+    <div class="hint" id="hint"><i class="hint-dot"></i><span id="hintText">按住瓶身拖动 · 洒下光露，看居民追光</span></div>
+    <div class="paused-flag" id="pausedFlag" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="5" width="4" height="14" rx="1"/><rect x="13.5" y="5" width="4" height="14" rx="1"/></svg>时光暂停了 · 按空格继续</div>
+  </main>
+
+  <!-- ═══════════ 右栏：纪年 ═══════════ -->
+  <aside class="side right" aria-label="瓶中纪年">
+    <div class="chron-head">
+      <div class="eyebrow"><span>编年</span><span class="eyebrow-en">THE CHRONICLE</span></div>
+      <h2 class="chron-title">瓶中纪年</h2>
+      <p class="chron-sub">每一次相遇，都被这面玻璃记得。</p>
+      <span class="chron-count" id="entryCount">共 0 则</span>
+    </div>
+    <div class="timeline" id="timeline" role="log" aria-live="polite" aria-label="瓶中发生的故事"></div>
+    <div class="chron-foot">此纪年由观察者与瓶中共写</div>
+  </aside>
+</div>
+
+<!-- ═══════════ 底部工具坞 ═══════════ -->
+<footer class="dock" id="dock" aria-label="观察者工具">
+  <div class="tools" role="toolbar" aria-label="与瓶子互动">
+    <button class="tool is-active" type="button" data-tool="dew" aria-pressed="true" title="光露（快捷键 1）——按住拖动，洒下光露">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.8l2 6.4 6.4 2-6.4 2-2 6.4-2-6.4-6.4-2 6.4-2 2-6.4z"/><circle cx="19" cy="18.5" r="1.1" fill="currentColor" stroke="none"/></svg>
+      <span>光露</span>
+    </button>
+    <button class="tool" type="button" data-tool="feed" aria-pressed="false" title="养料（快捷键 2）——轻点瓶内，投下一枚养料">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19c0-7.5 4.8-12.4 13-13-.2 8.6-4.5 13-12.2 13"/><path d="M5.5 19C8 14.5 11 11.6 15 9.5"/></svg>
+      <span>养料</span>
+    </button>
+    <button class="tool" type="button" data-tool="shake" aria-pressed="false" title="摇瓶（快捷键 3）——轻点瓶身，摇落满瓶星火">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8.5c2.6-2.4 5-2.4 7.6 0s5 2.4 7.6 0"/><path d="M4 13c2.6-2.4 5-2.4 7.6 0s5 2.4 7.6 0"/><path d="M4 17.5c2.6-2.4 5-2.4 7.6 0s5 2.4 7.6 0"/></svg>
+      <span>摇瓶</span>
+    </button>
+  </div>
+  <span class="dock-sep" aria-hidden="true"></span>
+  <div class="speed" role="group" aria-label="时间流速">
+    <button id="btnPause" class="round" type="button" title="暂停 / 继续（空格）" aria-label="暂停">
+      <svg class="ico-pause" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6.5" y="5" width="4" height="14" rx="1"/><rect x="13.5" y="5" width="4" height="14" rx="1"/></svg>
+      <svg class="ico-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.2v13.6a.8.8 0 0 0 1.2.7l10.4-6.8a.8.8 0 0 0 0-1.4L9.2 4.5A.8.8 0 0 0 8 5.2z"/></svg>
+    </button>
+    <button class="speed-btn is-active" type="button" data-speed="1" aria-pressed="true" title="时间流速 1 倍">1×</button>
+    <button class="speed-btn" type="button" data-speed="2" aria-pressed="false" title="时间流速 2 倍">2×</button>
+    <button class="speed-btn" type="button" data-speed="4" aria-pressed="false" title="时间流速 4 倍">4×</button>
+  </div>
+</footer>
+
+<div class="tooltip" id="agentTip" role="status" aria-hidden="true"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<!-- 确认弹窗 -->
+<div class="modal" id="modal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle" aria-describedby="modalText">
+    <div class="modal-flask" aria-hidden="true"><svg viewBox="0 0 44 56" fill="none"><path d="M17 5h10M18.5 5v11c0 3.6-9 8.4-9 20.5C9.5 46 15.5 51 22 51s12.5-5 12.5-14.5c0-12.1-9-16.9-9-20.5V5" stroke="#e8c88f" stroke-width="1.6" stroke-linecap="round"/><circle cx="22" cy="36" r="2.4" fill="#ffe8b5"/></svg></div>
+    <h3 id="modalTitle">要倒掉这一瓶吗？</h3>
+    <p id="modalText">这一瓶里的纪年、物种与每一只居民都会散去，无法找回。</p>
+    <div class="modal-actions">
+      <button class="btn-quiet" id="modalCancel" type="button">再想想</button>
+      <button class="btn-warm" id="modalOk" type="button">倒掉，另起一瓶</button>
+    </div>
+  </div>
+</div>
+
+<!-- 序幕 -->
+<div class="intro" id="intro">
+  <div class="intro-card">
+    <div class="intro-eyebrow">A LIVING BOTTLE · 互动生态寓言</div>
+    <div class="intro-flask" aria-hidden="true">
+      <svg viewBox="0 0 130 150" fill="none">
+        <defs>
+          <radialGradient id="introGlow" cx=".5" cy=".62" r=".5">
+            <stop stop-color="#9af0dc" stop-opacity=".65"/><stop offset=".55" stop-color="#52c7c0" stop-opacity=".18"/><stop offset="1" stop-color="#52c7c0" stop-opacity="0"/>
+          </radialGradient>
+          <linearGradient id="introGlass" x1="30" y1="15" x2="100" y2="140" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#fff0cc"/><stop offset=".5" stop-color="#a9e6d8"/><stop offset="1" stop-color="#4d9c9c"/>
+          </linearGradient>
+        </defs>
+        <circle cx="65" cy="95" r="56" fill="url(#introGlow)"/>
+        <rect x="52" y="27" width="26" height="17" rx="4" fill="#7d5a34" opacity=".9"/>
+        <path d="M50 44v9c0 9-27 19-27 46 0 21 18 37 42 37s42-16 42-37c0-27-27-37-27-46v-9" stroke="url(#introGlass)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="rgba(70,150,145,.08)"/>
+        <circle cx="65" cy="92" r="5.5" fill="#fff3d3"/>
+        <circle cx="47" cy="108" r="2.8" fill="#8ff0dc"/>
+        <circle cx="83" cy="101" r="2.2" fill="#ffdf9e"/>
+        <circle cx="76" cy="117" r="1.6" fill="#a7d8ff"/>
+        <circle cx="99" cy="88" r="1.3" fill="#fff3d3"/>
+      </svg>
+    </div>
+    <h1 class="intro-title">微光瓶</h1>
+    <p class="intro-poem">你封存了一只空瓶。<br><em>然后，生命自己找到了路。</em></p>
+    <p class="intro-desc">瓶里住着一群小小的智能体。它们会觅食、结伴、追光、繁衍，也会竞争、犯错，然后在某个不经意的清晨，变成全新的物种。<br>你是观察者。你能给予的，只有一点光。</p>
+    <div class="intro-actions">
+      <button class="btn-primary" id="btnEnter" type="button">揭开瓶塞，进入瓶中</button>
+      <button class="btn-text" id="btnFresh" type="button" hidden>另起一瓶</button>
+    </div>
+    <div class="intro-feats" aria-hidden="true"><span>投下光露</span><i></i><span>观察演化</span><i></i><span>自动写就纪年</span></div>
+    <div class="intro-saved" id="introSaved" hidden></div>
+  </div>
+  <div class="intro-foot">无需联网 · 无需安装 · 进度自动封存于此浏览器</div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
