@@ -56,6 +56,11 @@
       </div>
       <div class="now-sub"><span id="clock">19:00</span><i></i><span id="periodWord">暮色四合</span></div>
       <div class="daybar"><i id="dayBar"></i></div>
+      <div class="omen-strip" id="omenStrip" aria-label="今日瓶兆与明日预告">
+        <i class="omen-seal" id="omenSeal" aria-hidden="true">常</i>
+        <b id="omenName">寻常日</b>
+        <span class="omen-next" id="omenNext">明日 · 寻常日</span>
+      </div>
     </section>
 
     <section class="stats" aria-label="生态数据">
@@ -113,20 +118,33 @@
       <div class="stand" aria-hidden="true"></div>
       <div class="bottle-tag" aria-hidden="true"><span>No. 001</span><small>瓶中纪年</small></div>
     </div>
+    <div class="follow-bar" id="followBar" role="status" aria-live="polite" hidden>
+      <i class="follow-eye" aria-hidden="true"></i>
+      <span class="follow-text">正跟随 <b id="followName">微光</b><small id="followMeta"></small></span>
+      <button class="follow-btn" id="btnFollowBio" type="button" title="翻开它的微光列传">列传</button>
+      <button class="follow-btn" id="btnFollowStop" type="button" title="松开目光，让它自己游">松开</button>
+    </div>
     <div class="hint" id="hint"><i class="hint-dot"></i><span id="hintText">按住瓶身拖动 · 洒下光露，看居民追光</span></div>
     <div class="paused-flag" id="pausedFlag" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="5" width="4" height="14" rx="1"/><rect x="13.5" y="5" width="4" height="14" rx="1"/></svg>时光暂停了 · 按空格继续</div>
   </main>
 
-  <!-- ═══════════ 右栏：纪年 ═══════════ -->
-  <aside class="side right" aria-label="瓶中纪年">
+  <!-- ═══════════ 右栏：纪年 / 手记 / 列传 ═══════════ -->
+  <aside class="side right" id="rightPanel" aria-label="瓶中的故事">
     <div class="chron-head">
-      <div class="eyebrow"><span>编年</span><span class="eyebrow-en">THE CHRONICLE</span></div>
-      <h2 class="chron-title">瓶中纪年</h2>
-      <p class="chron-sub">每一次相遇，都被这面玻璃记得。</p>
+      <div class="eyebrow"><span id="panelKicker">编年</span><span class="eyebrow-en" id="panelKickerEn">THE CHRONICLE</span></div>
+      <h2 class="chron-title" id="panelTitle">瓶中纪年</h2>
+      <p class="chron-sub" id="panelSub">每一次相遇，都被这面玻璃记得。</p>
       <span class="chron-count" id="entryCount">共 0 则</span>
     </div>
+    <div class="panel-tabs" role="tablist" aria-label="瓶中的三类记录">
+      <button class="panel-tab is-active" type="button" role="tab" id="tabChron" data-panel="chron" aria-controls="timeline" aria-selected="true">纪年<span class="tab-num" id="chronTabCount">0</span></button>
+      <button class="panel-tab" type="button" role="tab" id="tabJournal" data-panel="journal" aria-controls="journalPane" aria-selected="false" tabindex="-1">手记<span class="tab-num" id="journalTabCount">0/20</span></button>
+      <button class="panel-tab" type="button" role="tab" id="tabLives" data-panel="lives" aria-controls="livesPane" aria-selected="false" tabindex="-1">列传<span class="tab-num" id="livesTabCount">0</span></button>
+    </div>
     <div class="timeline" id="timeline" role="log" aria-live="polite" aria-label="瓶中发生的故事"></div>
-    <div class="chron-foot">此纪年由观察者与瓶中共写</div>
+    <div class="panel-pane" id="journalPane" role="tabpanel" aria-labelledby="tabJournal" hidden></div>
+    <div class="panel-pane" id="livesPane" role="tabpanel" aria-labelledby="tabLives" hidden></div>
+    <div class="chron-foot" id="panelFoot">此纪年由观察者与瓶中共写</div>
   </aside>
 </div>
 
@@ -144,6 +162,10 @@
     <button class="tool" type="button" data-tool="shake" aria-pressed="false" title="摇瓶（快捷键 3）——轻点瓶身，摇落满瓶星火">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8.5c2.6-2.4 5-2.4 7.6 0s5 2.4 7.6 0"/><path d="M4 13c2.6-2.4 5-2.4 7.6 0s5 2.4 7.6 0"/><path d="M4 17.5c2.6-2.4 5-2.4 7.6 0s5 2.4 7.6 0"/></svg>
       <span>摇瓶</span>
+    </button>
+    <button class="tool" type="button" data-tool="observe" aria-pressed="false" title="端详（快捷键 4）——轻点一只居民，翻开它的微光列传">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.4 12S6 5.6 12 5.6 21.6 12 21.6 12 18 18.4 12 18.4 2.4 12 2.4 12z"/><circle cx="12" cy="12" r="2.7"/></svg>
+      <span>端详</span>
     </button>
   </div>
   <span class="dock-sep" aria-hidden="true"></span>
@@ -170,6 +192,33 @@
     <div class="modal-actions">
       <button class="btn-quiet" id="modalCancel" type="button">再想想</button>
       <button class="btn-warm" id="modalOk" type="button">倒掉，另起一瓶</button>
+    </div>
+  </div>
+</div>
+
+<!-- 微光列传 -->
+<div class="modal bio-modal" id="bioModal" hidden>
+  <div class="bio-card" role="dialog" aria-modal="true" aria-labelledby="bioName" aria-describedby="bioBody">
+    <button class="bio-close" id="bioCloseBtn" type="button" aria-label="合上列传" title="合上列传（Esc）">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+    <div class="bio-head">
+      <div class="bio-sigil" id="bioSigil" aria-hidden="true"><i></i></div>
+      <div class="bio-heading">
+        <div class="bio-kicker" id="bioKicker">微光列传</div>
+        <h3 class="bio-name" id="bioName">「」</h3>
+        <div class="bio-species" id="bioSpecies"></div>
+      </div>
+    </div>
+    <div class="bio-titles" id="bioTitles" aria-label="它的一生称号"></div>
+    <div class="bio-body" id="bioBody"></div>
+    <div class="bio-foot">
+      <span class="bio-meta" id="bioMeta"></span>
+      <p class="bio-quote" id="bioQuote"></p>
+    </div>
+    <div class="bio-actions">
+      <button class="btn-warm" id="bioFollowBtn" type="button" hidden>跟随这束微光</button>
+      <button class="btn-quiet" id="bioDoneBtn" type="button">合上列传</button>
     </div>
   </div>
 </div>

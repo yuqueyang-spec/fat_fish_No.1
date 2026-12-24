@@ -63,8 +63,22 @@ function periodInfo(h) {
   if (h >= 17 && h < 20) return { glyph: '暮', word: '暮色四合', name: '暮' };
   return { glyph: '夜', word: '万籁俱寂', name: '夜' };
 }
-const KIND_LABEL = { species: '新种', extinct: '绝迹', player: '观察者', time: '四时', note: '瓶语', genesis: '初生' };
+const KIND_LABEL = { species: '新种', extinct: '绝迹', player: '观察者', time: '四时', note: '瓶语', genesis: '初生', legend: '列传', journal: '手记', omen: '瓶兆' };
 const STATE_WORD = { flee: '惊逃', hunt: '狩猎', seek: '追光', forage: '觅食', flock: '结伴', wander: '漫游' };
+
+// 瓶兆：一日的天时。先给前三天固定的剧本（寻常 → 丰露 → 月华），之后听凭偶然。
+const OMEN_DEFS = {
+  fair: { name: '寻常日', seal: '常', short: '风平浪静，适合静静观察。', long: '今日风平浪静，瓶中一切如常。', forecast: '无风无露，寻常光景。' },
+  dew: { name: '丰露日', seal: '露', short: '光尘更丰，瓶底会自己凝出光露。', long: '晨光把露水酿成金色。今天光尘生成 ×1.18，瓶底还会不时凝出新的光露。', forecast: '明日露重，瓶底会自己凝出光来。' },
+  moon: { name: '月华夜', seal: '月', short: '入夜后光尘变少，微光会替居民看清更远。', long: '入夜后（20:00–05:00）光尘生成 ×0.62；每只居民的视野 ×(1.22 + 0.16×发光)，越亮看得越远。', forecast: '夜里有月：微光看得更远，光尘却更稀少。' },
+};
+const OMEN_NIGHT_DUST = .62, OMEN_DEW_DUST = 1.18, OMEN_MOON_SENSE = .22, OMEN_MOON_GLOW = .16;
+const OMEN_DEW_EVERY = 12;      // 丰露日：每 12 sim 秒自然凝出一枚光露
+
+// 微光列传：每个居民都有的小名，以及归档上限
+const NAME_FIRST = ['拾', '初', '望', '归', '知', '栖', '渡', '微', '晚', '照', '野', '松', '杳', '留', '听', '临', '问', '眠', '寻', '停', '枕', '衔', '朝', '织', '照', '涉', '泊', '守'];
+const NAME_SECOND = ['光', '露', '星', '尘', '云', '风', '潮', '月', '苔', '萤', '雾', '舟', '澜', '音', '途', '灯', '眠', '沙', '霜', '雨', '舟', '葵', '泅', '白'];
+const MAX_LIVES = 120;           // 已故列传最多保存最近 120 则
 
 /* ═══════════════════════ 2 · 物种模板、基因与命名 ═══════════════════════ */
 const TEMPLATES = [
@@ -146,6 +160,8 @@ const R = {   // 运行时资源（不存档）
   byId: new Map(), sprites: new Map(), sparks: [], stars: [], moss: [],
   lastEntryId: null, speciesKey: '', lastHud: 0, lastSave: 0, lastTick: 0, lastShake: 0,
   toastTimer: 0, sparkCtx: null,
+  followId: null, followName: '', bioId: null, bioReturn: null, rightTab: 'chron',
+  lastJournalKey: '', lastLivesKey: '',
 };
 
 /* ═══════════════════════ 3 · 世界创建、物种与存档 ═══════════════════════ */
@@ -176,11 +192,57 @@ function insideEllipse(x, y, k = 0.96) {
   return nx * nx + ny * ny <= k * k;
 }
 
+function freshPersonName(world) {
+  const taken = new Set();
+  for (const a of world.agents || []) if (a.name) taken.add(a.name);
+  for (const l of world.lives || []) if (l.name) taken.add(l.name);
+  for (let i = 0; i < 90; i++) { const n = pick(NAME_FIRST) + pick(NAME_SECOND); if (!taken.has(n)) return n; }
+  let n = '微光' + (world.nextId || 1);
+  while (taken.has(n)) n += '·';
+  return n;
+}
+function ensureAgentLife(a, world) {
+  world = world || S;
+  if (typeof a.bornT !== 'number') a.bornT = Math.max(0, world.time - (a.age || 0));
+  if (!a.bornDay) a.bornDay = dayAt(a.bornT);
+  if (!a.name) a.name = freshPersonName(world);
+  if (!Array.isArray(a.titles)) a.titles = [];
+  a.kids = a.kids || 0; a.kills = a.kills || 0; a.scares = a.scares || 0;
+  if (a.parentId === undefined) a.parentId = null;
+  if (a.parentName === undefined) a.parentName = null;
+  a.watched = !!a.watched; a.lifeClosed = !!a.lifeClosed;
+  return a;
+}
+function ensureOmens(world) {
+  world = world || S; if (!world) return;
+  if (!Array.isArray(world.omens)) world.omens = [];
+  const cur = dayAt(world.time);
+  for (let d = cur; d <= cur + 1; d++) {
+    if (world.omens.some(o => o.day === d)) continue;
+    let type;
+    if (d <= 1) type = 'fair';
+    else if (d === 2) type = 'dew';
+    else if (d === 3) type = 'moon';
+    else { const r = Math.random(); type = r < .3 ? 'dew' : r < .6 ? 'moon' : 'fair'; }
+    world.omens.push({ day: d, type });
+  }
+  world.omens = world.omens.filter(o => o.day >= cur - 1).sort((a, b) => a.day - b.day);
+}
+function omenAt(day, world) {
+  world = world || S;
+  const e = world.omens && world.omens.find(o => o.day === day);
+  return e && OMEN_DEFS[e.type] ? e.type : 'fair';
+}
+function currentOmen(world) { world = world || S; return omenAt(dayAt(world.time), world); }
+function isNightHour(h) { return h >= 20 || h < 5; }
+
 function blankWorld(soundOn) {
   return {
     version: 1, createdAt: Date.now(), time: 0, nextId: 1, nextSp: 1, nextDust: 1, nextDew: 1, nextEntry: 1,
     agents: [], dust: [], dew: [], species: [], chronicle: [], history: [], reviveAt: null,
-    stats: { births: 0, deaths: 0, deathHunt: 0, deathStarve: 0, deathOld: 0, maxPop: 0, moss: 1, spawnAcc: 0, histAcc: 0, nextMuse: 18, lastSpecAt: 0 },
+    lives: [], journal: [], omens: [],
+    stats: { births: 0, deaths: 0, deathHunt: 0, deathStarve: 0, deathOld: 0, maxPop: 0, moss: 1, spawnAcc: 0, histAcc: 0, nextMuse: 18, lastSpecAt: 0,
+      dewSown: 0, fed: 0, shakes: 0, revives: 0, readLives: 0, followed: 0, maxLiving: 0, maxAgeSeen: 0, omenAcc: 0 },
     settings: { sound: soundOn },
   };
 }
@@ -189,6 +251,8 @@ function makeAgent(genes, spId, gen, x, y, energy, age) {
   age = age || 0;
   const a = {
     id: S.nextId++, sp: spId, gen, genes: { ...genes }, x, y, vx: rand(-6, 6), vy: rand(-6, 6), energy, age,
+    name: freshPersonName(S), bornT: Math.max(0, S.time - age), bornDay: dayAt(Math.max(0, S.time - age)),
+    kids: 0, kills: 0, scares: 0, parentId: null, parentName: null, titles: [], watched: false, lifeClosed: false,
     maxAge: age + 76 + Math.random() * 72 + genes.size * 30, dir: rand(TAU), phase: rand(TAU), think: rand(0, .4),
     state: 'wander', targetId: null, fear: 0, fleeAng: 0, reproCd: rand(2, 9), killCd: rand(1.5, 4.5),
     trail: [], hueOff: rand(-9, 9), wob: rand(.7, 1.3), dead: false,
@@ -214,6 +278,7 @@ function populateWorld() {
     }
   }
   recountSpecies();
+  ensureOmens();
   S.history = [{ t: 0, pop: S.agents.length }];
   S.stats.maxPop = S.agents.length;
   // 初始纪年（由早到晚加入，最新的在最上面）
@@ -235,18 +300,24 @@ function loadGame() {
     if (!s || s.version !== 1 || !Array.isArray(s.agents) || !Array.isArray(s.species) || !Array.isArray(s.chronicle) || !Array.isArray(s.dust) || !Array.isArray(s.dew)) return null;
     s.settings = s.settings || { sound: true };
     if (typeof s.settings.sound !== 'boolean') s.settings.sound = true;
-    s.stats = Object.assign({ births: 0, deaths: 0, deathHunt: 0, deathStarve: 0, deathOld: 0, maxPop: 0, moss: 1, spawnAcc: 0, histAcc: 0, nextMuse: 20, lastSpecAt: 0 }, s.stats || {});
+    s.stats = Object.assign({ births: 0, deaths: 0, deathHunt: 0, deathStarve: 0, deathOld: 0, maxPop: 0, moss: 1, spawnAcc: 0, histAcc: 0, nextMuse: 20, lastSpecAt: 0,
+      dewSown: 0, fed: 0, shakes: 0, revives: 0, readLives: 0, followed: 0, maxLiving: 0, maxAgeSeen: 0, omenAcc: 0 }, s.stats || {});
     s.history = Array.isArray(s.history) ? s.history : [{ t: 0, pop: s.agents.length }];
     s.reviveAt = s.reviveAt ?? null;
+    s.lives = Array.isArray(s.lives) ? s.lives : [];
+    s.journal = Array.isArray(s.journal) ? s.journal : [];
+    s.omens = Array.isArray(s.omens) ? s.omens : [];
     for (const k of ['nextId', 'nextSp', 'nextDust', 'nextDew', 'nextEntry']) if (typeof s[k] !== 'number') s[k] = 1;
     for (const a of s.agents) {
       a.trail = []; a.dead = false; a.think = 0; a.fear = 0; a.targetId = null; a.state = a.state || 'wander';
       a.phase = a.phase || rand(TAU); a.wob = a.wob || 1; a.hueOff = a.hueOff || 0;
       a.genes = a.genes || {};
+      ensureAgentLife(a, s);
     }
     for (const d of s.dust) { d.phase = d.phase || rand(TAU); d.size = d.size || 1; }
     for (const d of s.dew) { d.phase = d.phase || rand(TAU); d.ttl = d.ttl ?? 15; d.max = d.max || 26; d.vy = d.vy || 5; d.size = d.size || 1; }
     for (const sp of s.species) { if (sp.extinct === undefined) sp.extinct = sp.count === 0; if (!sp.genes) sp.genes = {}; }
+    ensureOmens(s);
     return s;
   } catch (e) { return null; }
 }
@@ -320,6 +391,7 @@ function reconcileSpecies() {
 }
 function revive() {
   S.reviveAt = null;
+  S.stats.revives = (S.stats.revives || 0) + 1;
   const pool = TEMPLATES.filter(t => t.diet < .58);
   for (let i = pool.length - 1; i > 0; i--) { const j = randInt(0, i); [pool[i], pool[j]] = [pool[j], pool[i]]; }
   const chosen = Math.random() < .3 ? [pool[0]] : pool.slice(0, 2);
@@ -346,18 +418,142 @@ function revive() {
   toast(`瓶底又亮起了新的微光：${names.join('、')}`);
 }
 
+/* ── 微光列传：每个居民都有名字，也有一生 ── */
+function livingLifeRecord(a) {
+  const sp = speciesById(a.sp);
+  return {
+    id: a.id, name: a.name || '微光', sp: a.sp, spName: sp ? sp.name : '微光', hue: sp ? sp.genes.hue : (a.genes.hue || 170),
+    gen: a.gen, bornT: a.bornT || 0, bornDay: a.bornDay || 1, age: a.age || 0, kids: a.kids || 0, kills: a.kills || 0,
+    scares: a.scares || 0, titles: (a.titles || []).slice(), watched: !!a.watched, parentName: a.parentName || null,
+    state: a.state, energy: a.energy, dead: false, cause: null,
+  };
+}
+function legendScore(a) {
+  return (a.titles || []).length * 3 + (a.kids || 0) + (a.kills || 0) * 2 + ((a.scares || 0) >= 3 ? 1 : 0) + (a.watched ? 1 : 0);
+}
+function grantTitle(a, title) {
+  if (!a || !title) return false;
+  if (!Array.isArray(a.titles)) a.titles = [];
+  if (a.titles.includes(title)) return false;
+  a.titles.push(title);
+  // 称号只写进它的列传；纪年留给更稀有的时刻，免得满页都是相似的句子。
+  R.lastLivesKey = '';
+  return true;
+}
+function lifeCauseText(cause) {
+  if (cause === 'hunt') return '它被掠食者追上，成了瓶中另一只微光的一餐。';
+  if (cause === 'starve') return '它的能量耗尽，那点光沉入了瓶底的苔影。';
+  if (cause === 'old') return '它活到了寿数的尽头，在一个寻常的时刻安静地熄灭了。';
+  return '它的微光就这样熄灭了。';
+}
+function ageText(sec) { return Math.max(0, sec / DAY_LEN).toFixed(1) + ' 日'; }
+
+function finishLife(a, cause) {
+  if (!a || a.lifeClosed) return;
+  if (cause === 'old' && (a.age / DAY_LEN) >= .45) grantTitle(a, '寿星');
+  let peers = 0; for (const o of S.agents) if (o !== a && !o.dead && o.sp === a.sp) peers++;
+  if (peers === 0) grantTitle(a, '最后的守夜人');
+  a.lifeClosed = true;
+  const rec = livingLifeRecord(a);
+  rec.dead = true; rec.cause = cause; rec.age = a.age; rec.diedT = S.time; rec.diedDay = dayAt(S.time); rec.diedHour = hourAt(S.time); rec.state = null; rec.energy = 0;
+  // 每一个离开的居民都值得被记住，而不只是有称号的少数。
+  S.lives.unshift(rec);
+  if (S.lives.length > MAX_LIVES) S.lives.length = MAX_LIVES;
+  if (R.followId === a.id) {
+    R.followId = null; R.followName = '';
+    addEvent('legend', `你一直注视着的那点微光——「${rec.name}」——熄灭了。你陪它走完了这一程。`);
+    toast(`「${rec.name}」走完了它的一生……你陪它到了最后。`);
+  }
+  R.lastLivesKey = '';
+}
+function bioParagraphs(rec) {
+  const paras = [];
+  if (rec.dead) paras.push(`「${rec.name}」是${rec.spName || '微光'}一族的第 ${rec.gen} 代，生于第 ${rec.bornDay} 日。它 ${ageText(rec.age)}的一生，止于第 ${rec.diedDay} 日的${periodInfo(rec.diedHour).name}。`);
+  else paras.push(`「${rec.name}」是${rec.spName || '微光'}一族的第 ${rec.gen} 代，生于第 ${rec.bornDay} 日。此刻，它仍住在第 ${dayAt(S.time)} 日的瓶子里。`);
+  if (rec.parentName) paras.push(`它的亲代是「${rec.parentName}」。`);
+  else if (rec.gen === 1) paras.push('瓶子揭开瓶塞的那一天，它就在了。');
+  const deeds = [];
+  if (rec.kids > 0) deeds.push(`迎来过 ${rec.kids} 个孩子`);
+  if (rec.kills > 0) deeds.push(`猎到过 ${rec.kills} 餐`);
+  if (rec.scares > 0) deeds.push(`从天敌的影子里逃开 ${rec.scares} 次`);
+  if (deeds.length) paras.push(`它${deeds.join('，')}。`);
+  else if (rec.dead) paras.push('它的一生很短，短得像一次呼吸。');
+  if (!rec.dead) paras.push(`此刻它正在${STATE_WORD[rec.state] || '漫游'}，身上的光还亮着（能量 ${Math.round(rec.energy)}）。`);
+  else paras.push(lifeCauseText(rec.cause));
+  return paras;
+}
+
+/* ── 瓶兆：一日的天时 ── */
+function onNewDay(day) {
+  ensureOmens();
+  const type = currentOmen(); if (type === 'fair') return;
+  const d = OMEN_DEFS[type];
+  addEvent('omen', `新的一日，瓶兆应验——今天是「${d.name}」。${d.long}`);
+  Sfx.play('omen');
+}
+
+/* ── 观察手记：二十枚印章 ── */
+const JOURNAL = [
+  { id: 'first-dew', seal: '露', title: '第一滴光露', hint: '洒下一捧光露', desc: '你第一次把光洒进瓶里。它们追着亮处游去，像一群认得回家路的小星星。', test: () => (S.stats.dewSown || 0) >= 1 },
+  { id: 'first-feed', seal: '食', title: '春泥护花', hint: '投下一枚养料', desc: '一枚养料落下去，苔藓悄悄舒展开来。瓶底的世界，因此又厚了一寸。', test: () => (S.stats.fed || 0) >= 1 },
+  { id: 'first-shake', seal: '风', title: '听风', hint: '轻轻摇一摇瓶子', desc: '瓶里的星火被风惊起。你第一次听见了它们的心跳——原来也会害怕。', test: () => (S.stats.shakes || 0) >= 1 },
+  { id: 'first-newborn', seal: '生', title: '瓶中添丁', hint: '等一只新生命降生', desc: '第一只新生居民睁开了眼睛。它带着亲代的一小段代码，也带着一点偶然。', test: () => S.stats.births >= 1 },
+  { id: 'first-species', seal: '种', title: '新种初见', hint: '等一个新物种诞生', desc: '一支后代走出了不同的路。基因的距离越过界线，一个新物种有了自己的名字。', test: () => S.species.some(s => s.parentName) },
+  { id: 'first-old', seal: '寿', title: '寿终正寝', hint: '陪一位居民走完一生', desc: '你第一次目送一位居民因年迈而熄灭。它把最后一点微光，还给了瓶底的苔藓。', test: () => (S.stats.deathOld || 0) >= 1 },
+  { id: 'first-hunt', seal: '猎', title: '掠食者动了', hint: '见证一次捕食', desc: '一道影子掠过了另一道微光。在瓶中，每一次进食都是一次告别。', test: () => (S.stats.deathHunt || 0) >= 1 },
+  { id: 'first-extinct', seal: '绝', title: '第一次告别', hint: '见证一个物种绝迹', desc: '一个物种的最后一只熄灭了。它的颜色、它的速度、它的习性，只留在图鉴与纪年里。', test: () => S.species.some(s => s.extinct) },
+  { id: 'living-6', seal: '六', title: '六光同尘', hint: '同时有 6 个现生物种', desc: '瓶里同时住着六个物种。它们原本是一家人，如今各有各的光。', test: () => (S.stats.maxLiving || 0) >= 6 },
+  { id: 'living-8', seal: '八', title: '八方来光', hint: '同时有 8 个现生物种', desc: '八个物种在同一面玻璃后呼吸。小小的瓶子，成了一座会发光的森林。', test: () => (S.stats.maxLiving || 0) >= 8 },
+  { id: 'peak-30', seal: '盛', title: '一族之盛', hint: '让一个物种同时达到 30 只', desc: '某一种微光占据了瓶中的许多角落。繁盛是偶然的恩赐，也是下一次变化的伏笔。', test: () => S.species.some(s => s.peak >= 30) },
+  { id: 'pop-50', seal: '潮', title: '星光如潮', hint: '瓶中同时住着 50 只居民', desc: '五十点微光在同一刻亮着。你几乎能听见玻璃里潮水般的光。', test: () => (S.stats.maxPop || 0) >= 50 },
+  { id: 'two-a-day', seal: '双', title: '一日双新', hint: '同一天见证两个新种诞生', desc: '同一天里，两个新物种先后从旧血统里分出来。这一天值得在瓶壁上多刻一道痕。', test: () => { const c = {}; for (const s of S.species) if (s.parentName) c[s.bornDay] = (c[s.bornDay] || 0) + 1; return Object.values(c).some(n => n >= 2); } },
+  { id: 'gen-10', seal: '世', title: '十世同光', hint: '让某支血统传到第 10 代', desc: '十代人，在同一只瓶里出生、觅食、相爱与告别。血脉是一条看不见的河。', test: () => S.species.some(s => s.maxGen >= 10) },
+  { id: 'old-half', seal: '岁', title: '岁月留痕', hint: '遇见一位活过半日的居民', desc: '瓶里的一位居民活过了半日光阴。它的身上，有你看不见的年轮。', test: () => (S.stats.maxAgeSeen || 0) >= DAY_LEN * .5 },
+  { id: 'pred-new', seal: '影', title: '新的掠食者', hint: '见证一个掠食者新物种', desc: '食物网又长出了一道锋利的影子。一个以捕食为生的新物种，学会了在瓶里追逐。', test: () => S.species.some(s => s.parentName && s.genes.diet > .58) },
+  { id: 'pred-gone', seal: '隐', title: '阴影退去', hint: '等一个掠食者物种绝迹', desc: '一个掠食者物种的最后一只也熄灭了。瓶里的奔跑与躲藏，暂时安静下来。', test: () => S.species.some(s => s.genes.diet > .58 && s.extinct) },
+  { id: 'read-life', seal: '读', title: '翻开列传', hint: '用「端详」读一只居民的列传', desc: '你不再只数它们有多少只，而是看见其中一只的一生。观察，从此有了名字。', test: () => (S.stats.readLives || 0) >= 1 },
+  { id: 'follow-life', seal: '随', title: '目光相随', hint: '在列传里跟随一只居民', desc: '你选择跟在一只微光身后。它游到哪儿，你的目光就跟到哪儿。', test: () => (S.stats.followed || 0) >= 1 },
+  { id: 'day-3', seal: '约', title: '三日之约', hint: '与瓶中的微光共度到第 3 日', desc: '瓶中的日子走到了第三日。有些光熄灭了，有些光刚刚亮起，而你还在看。', test: () => dayAt(S.time) >= 3 },
+];
+function checkJournal() {
+  if (!S) return false;
+  const added = [];
+  for (const it of JOURNAL) {
+    if (S.journal.some(j => j.id === it.id)) continue;
+    let ok = false; try { ok = !!it.test(); } catch (e) { ok = false; }
+    if (!ok) continue;
+    S.journal.push({ id: it.id, t: S.time, day: dayAt(S.time), hour: hourAt(S.time) });
+    added.push(it);
+  }
+  if (!added.length) return false;
+  Sfx.play('journal');
+  if (added.length === 1) toast(`观察手记盖下一枚新印：「${added[0].title}」`);
+  else if (added.length === 2) toast(`观察手记盖下两枚新印：「${added[0].title}」「${added[1].title}」`);
+  else toast(`观察手记盖下了 ${added.length} 枚新印，翻到「手记」看看吧。`);
+  R.lastJournalKey = '';
+  if (typeof updatePanelBadges === 'function') updatePanelBadges();
+  if (R.rightTab === 'journal') syncJournalUi(true);
+  return true;
+}
+
 /* ── 主模拟步 ── */
 function simStep(dt) {
+  const prevDay = dayAt(S.time);
   const prevHour = hourAt(S.time);
   S.time += dt;
   const hour = hourAt(S.time);
+  if (dayAt(S.time) !== prevDay) onNewDay(dayAt(S.time));
   for (const m of DAY_MARKS) {
     if (prevHour < m.h && hour >= m.h) { addEvent('time', m.text); Sfx.play(m.sfx); }
   }
   // 苔藓缓缓恢复
   S.stats.moss += (1 - S.stats.moss) * Math.min(1, dt * .06);
   // 自然生成光尘
-  S.stats.spawnAcc += 3.6 * S.stats.moss * dt;
+  const omen = currentOmen();
+  let dustMul = 1;
+  if (omen === 'dew') dustMul *= OMEN_DEW_DUST;
+  if (omen === 'moon' && isNightHour(hour)) dustMul *= OMEN_NIGHT_DUST;
+  S.stats.spawnAcc += 3.6 * S.stats.moss * dustMul * dt;
   let n = Math.floor(S.stats.spawnAcc); S.stats.spawnAcc -= n;
   for (let i = 0; i < n; i++) {
     if (S.dust.length < FOOD_CAP) {
@@ -365,6 +561,17 @@ function simStep(dt) {
       S.dust.push({ id: S.nextDust++, x: p.x, y: p.y, phase: rand(TAU), hue: rand(38, 56), size: rand(.7, 1.25), born: S.time });
     }
   }
+  // 丰露日：瓶底自己凝出光露
+  if (omen === 'dew') {
+    S.stats.omenAcc = (S.stats.omenAcc || 0) + dt;
+    while (S.stats.omenAcc >= OMEN_DEW_EVERY) {
+      S.stats.omenAcc -= OMEN_DEW_EVERY;
+      if (S.dew.length < DEW_CAP) {
+        const p = randPoint(.9);
+        S.dew.push({ id: S.nextDew++, x: p.x, y: p.y, ttl: rand(15, 23), max: 24, vy: rand(2.5, 5.5), phase: rand(TAU), hue: rand(40, 56), size: rand(.8, 1.2), wild: true });
+      }
+    }
+  } else S.stats.omenAcc = 0;
   // 光露：缓缓下沉、旋舞、消散
   for (let i = S.dew.length - 1; i >= 0; i--) {
     const d = S.dew[i];
@@ -383,6 +590,7 @@ function simStep(dt) {
   for (const a of list) { if (a.dead) continue; try { updateAgent(a, dt); } catch (err) { console.error(err); } }
   if (S.agents.some(a => a.dead)) { S.agents = S.agents.filter(a => !a.dead); R.byId = new Map(S.agents.map(a => [a.id, a])); }
   reconcileSpecies();
+  S.stats.maxLiving = Math.max(S.stats.maxLiving || 0, S.species.filter(s => !s.extinct && s.count > 0).length);
   // 空瓶与自发生成
   if (S.agents.length === 0) {
     if (S.reviveAt == null) S.reviveAt = S.time + rand(5, 7);
@@ -397,6 +605,7 @@ function simStep(dt) {
   }
   S.stats.maxPop = Math.max(S.stats.maxPop || 0, S.agents.length);
   ambientEvent();
+  checkJournal();
 }
 
 /* ═══════════════════════ 5 · 行为与繁衍 ═══════════════════════ */
@@ -458,6 +667,11 @@ function killPrey(pred, prey) {
   if (prey.dead) return;
   prey.dead = true; R.byId.delete(prey.id); S.stats.deaths++;
   S.stats.deathHunt = (S.stats.deathHunt || 0) + 1;
+  if (pred && !pred.dead) {
+    pred.kills = (pred.kills || 0) + 1;
+    if (pred.kills === 3) grantTitle(pred, '猎影者');
+  }
+  finishLife(prey, 'hunt');
   const g = prey.genes;
   spawnSparks(prey.x, prey.y, 5 + Math.round(g.size * 8), g.hue + prey.hueOff, 30);
   Sfx.play('birth');
@@ -471,6 +685,7 @@ function dieOf(a, cause) {
   else S.stats.deathStarve = (S.stats.deathStarve || 0) + 1;
   dropDust(a.x, a.y, cause === 'old' ? 3 : 2);
   spawnSparks(a.x, a.y, 3, a.genes.hue + a.hueOff, 14);
+  finishLife(a, cause);
 }
 
 function reproduce(a) {
@@ -496,6 +711,11 @@ function reproduce(a) {
     addEvent('species', `在${parentSp ? '「' + parentSp.name + '」' : ''}的后代里，有一支走出了不同的路——新物种「${sp.name}」诞生了。${speciationLine(parentSp ? parentSp.genes : ga, ga)}`);
     Sfx.play('species');
     toast(`新物种「${sp.name}」在瓶中出现了`);
+    if (parentSp) {
+      parentSp.foundedBy = a.name;
+      grantTitle(a, '始祖·' + sp.name);
+      addEvent('legend', `一个新物种「${sp.name}」从「${a.name}」的后代里分化出来。从今天起，瓶中的列传记下：「${a.name}」是这一族的始祖。`);
+    }
   } else {
     sp = best || createSpecies(ga, undefined, parentSp ? parentSp.name : null);
     if (a.gen + 1 > sp.maxGen) sp.maxGen = a.gen + 1;
@@ -504,6 +724,10 @@ function reproduce(a) {
   let cx = a.x + Math.cos(ang) * r, cy = a.y + Math.sin(ang) * r;
   if (!insideEllipse(cx, cy, 0.9)) { cx = R.cx + (cx - R.cx) * .86; cy = R.cy + (cy - R.cy) * .86; }
   const child = makeAgent(ga, sp.id, a.gen + 1, cx, cy, 36 + rand(0, 4), 0);
+  child.parentId = a.id; child.parentName = a.name;
+  a.kids = (a.kids || 0) + 1;
+  if (a.kids === 3) grantTitle(a, '三子之亲');
+  else if (a.kids === 6) grantTitle(a, '枝叶成荫');
   child.dir = a.dir; child.vx = a.vx * .6 + rand(-8, 8); child.vy = a.vy * .6 + rand(-8, 8);
   child.reproCd = ga.diet > .58 ? rand(18, 26) : rand(4, 9);
   R.byId.set(child.id, child);
@@ -516,6 +740,7 @@ function updateAgent(a, dt) {
   const g = a.genes;
   const scale = R.W / 420;
   a.age += dt; a.phase += dt * (2.2 + g.glow * 2.8);
+  S.stats.maxAgeSeen = Math.max(S.stats.maxAgeSeen || 0, a.age);
   a.reproCd = Math.max(0, a.reproCd - dt);
   a.killCd = Math.max(0, a.killCd - dt);
   if (a.fear > 0) a.fear = Math.max(0, a.fear - dt * .42);
@@ -524,7 +749,8 @@ function updateAgent(a, dt) {
   if (a.energy <= 0) { dieOf(a, 'starve'); return; }
   if (a.age > a.maxAge) { dieOf(a, 'old'); return; }
 
-  const vision = (42 + g.sense * 92) * scale;
+  let vision = (42 + g.sense * 92) * scale;
+  if (currentOmen() === 'moon' && isNightHour(hourAt(S.time))) vision *= 1 + OMEN_MOON_SENSE + g.glow * OMEN_MOON_GLOW;
   // 感知天敌：草食者发现附近的掠食者便会惊逃。感知半径小于掠食者的视野，因此仍可能被伏击。
   if (g.diet <= .58) {
     let threat = null, td2 = Infinity;
@@ -536,6 +762,10 @@ function updateAgent(a, dt) {
       if (dd < fearR * fearR && dd < td2) { td2 = dd; threat = o; }
     }
     if (threat) {
+      if (a.fear <= .18) {
+        a.scares = (a.scares || 0) + 1;
+        if (a.scares === 3) grantTitle(a, '九死一生');
+      }
       a.fear = Math.max(a.fear, .92);
       a.fleeAng = Math.atan2(a.y - threat.y, a.x - threat.x);
     }
@@ -708,6 +938,8 @@ const Sfx = {
       case 'dawn': [523.25, 783.99, 659.25].forEach((f, i) => this.tone(f, 1.1, 'sine', .034, i * .18)); break;
       case 'dusk': [392, 329.6].forEach((f, i) => this.tone(f, 1.2, 'sine', .034, i * .2)); break;
       case 'night': [220, 164.8].forEach((f, i) => this.tone(f, 1.4, 'sine', .03, i * .25)); break;
+      case 'journal': [783.99, 987.77, 1174.66].forEach((f, i) => this.tone(f, .7, 'sine', .036, i * .09)); break;
+      case 'omen': [293.66, 440, 587.33].forEach((f, i) => this.tone(f, 1.6, 'sine', .032, i * .16)); break;
       case 'tap': this.tone(660, .12, 'sine', .016); break;
     }
   },
@@ -800,6 +1032,17 @@ function render() {
   c.fillStyle = top; c.fillRect(0, 0, W, H * .8);
 
   c.globalCompositeOperation = 'lighter';
+  // 1.5 瓶兆 · 月华夜：冷色的月光从瓶口右上方漫进来
+  const moonLit = currentOmen() === 'moon' && isNightHour(hour);
+  if (moonLit) {
+    const mx = W * .73, my = H * .2, mr = Math.min(W, H) * .115;
+    const mg2 = c.createRadialGradient(mx, my, mr * .15, mx, my, mr * 2.8);
+    mg2.addColorStop(0, 'rgba(180,212,255,.26)'); mg2.addColorStop(.32, 'rgba(130,168,255,.09)'); mg2.addColorStop(1, 'rgba(130,168,255,0)');
+    c.fillStyle = mg2; c.beginPath(); c.arc(mx, my, mr * 2.8, 0, TAU); c.fill();
+    c.fillStyle = 'rgba(214,232,255,.22)'; c.beginPath(); c.arc(mx, my, mr, 0, TAU); c.fill();
+    c.strokeStyle = 'rgba(214,232,255,.34)'; c.lineWidth = 1.2; c.beginPath(); c.arc(mx, my, mr, 0, TAU); c.stroke();
+    c.strokeStyle = 'rgba(190,218,255,.12)'; c.lineWidth = mr * .5; c.beginPath(); c.arc(mx, my, mr * 1.38, 0, TAU); c.stroke();
+  }
   // 2. 从瓶口斜落的天光
   const ba = .03 + .05 * dayF, beam = c.createLinearGradient(W * .62, 0, W * .2, H * .82);
   beam.addColorStop(0, `rgba(190,240,225,${ba.toFixed(3)})`); beam.addColorStop(1, 'rgba(190,240,225,0)');
@@ -857,6 +1100,18 @@ function render() {
     const a = R.byId.get(R.hoverId) || S.agents.find(x => x.id === R.hoverId);
     if (a && !a.dead) { c.globalAlpha = .85; c.strokeStyle = 'rgba(255,240,210,.9)'; c.lineWidth = 1.2; c.beginPath(); c.arc(a.x, a.y, (15 + a.genes.size * 9) * sc, 0, TAU); c.stroke(); c.globalAlpha = 1; }
   }
+  // 10.5 跟随标记：一圈慢慢转动的金色目光
+  if (R.followId != null) {
+    const a = R.byId.get(R.followId) || S.agents.find(x => x.id === R.followId);
+    if (a && !a.dead) {
+      const rr = (23 + a.genes.size * 10) * sc * (1 + .035 * Math.sin(t * 3.2));
+      c.save();
+      c.strokeStyle = 'rgba(255,215,140,.96)'; c.lineWidth = 1.6; c.setLineDash([5, 4]); c.lineDashOffset = -(t * 15) % 9;
+      c.beginPath(); c.arc(a.x, a.y, rr, 0, TAU); c.stroke();
+      c.setLineDash([]); c.strokeStyle = 'rgba(255,235,190,.3)'; c.lineWidth = 1; c.beginPath(); c.arc(a.x, a.y, rr + 4.5, 0, TAU); c.stroke();
+      c.restore();
+    }
+  }
   // 11. 生物核心（source-over，保证亮点足够实）
   c.globalCompositeOperation = 'source-over';
   for (const a of S.agents) {
@@ -875,6 +1130,26 @@ function render() {
     c.strokeStyle = 'rgba(255,226,170,.42)'; c.lineWidth = 1; c.setLineDash([3, 5]); c.lineDashOffset = -(t * 10) % 8;
     for (const a of S.agents) { if (a.sp !== R.focusSp || a.dead) continue; c.beginPath(); c.arc(a.x, a.y, rr, 0, TAU); c.stroke(); }
     c.setLineDash([]);
+  }
+  // 12.5 跟随对象的小名牌
+  if (R.followId != null) {
+    const a = R.byId.get(R.followId) || S.agents.find(x => x.id === R.followId);
+    if (a && !a.dead && a.name) {
+      c.save();
+      const fs = Math.max(11, Math.min(15, 13 * sc));
+      c.font = `500 ${fs}px "Noto Serif SC", "Songti SC", "SimSun", serif`;
+      c.textAlign = 'center'; c.textBaseline = 'middle';
+      const tw = c.measureText(a.name).width + fs * 1.5, th = fs * 1.75;
+      const pyAbove = a.y - (33 + a.genes.size * 10) * sc - th / 2;
+      const py = pyAbove - th / 2 > 6 ? pyAbove : a.y + (40 + a.genes.size * 10) * sc + th / 2;
+      const px = clamp(a.x, tw / 2 + 6, W - tw / 2 - 6);
+      c.fillStyle = 'rgba(7,17,24,.82)'; c.strokeStyle = 'rgba(255,219,155,.55)'; c.lineWidth = 1;
+      c.beginPath();
+      if (c.roundRect) c.roundRect(px - tw / 2, py - th / 2, tw, th, th / 2); else c.rect(px - tw / 2, py - th / 2, tw, th);
+      c.fill(); c.stroke();
+      c.fillStyle = '#ffe9c2'; c.fillText(a.name, px, py + .5);
+      c.restore();
+    }
   }
   // 13. 暗角
   const vg = c.createRadialGradient(W * .5, H * .46, Math.min(W, H) * .3, W * .5, H * .5, Math.max(W, H) * .72);
@@ -935,7 +1210,181 @@ function rebuildTimeline() {
   }
   tl.replaceChildren(frag); tl.scrollTop = 0;
   R.lastEntryId = S.chronicle.length ? S.chronicle[0].id : 0;
-  setText('entryCount', `共 ${S.chronicle.length} 则`);
+  if (R.rightTab === 'chron') setText('entryCount', `共 ${S.chronicle.length} 则`);
+}
+
+/* ── 右栏三个面板：纪年 / 手记 / 列传 ── */
+const RIGHT_TABS = {
+  chron: { kicker: '编年', en: 'THE CHRONICLE', title: '瓶中纪年', sub: '每一次相遇，都被这面玻璃记得。', foot: '此纪年由观察者与瓶中共写' },
+  journal: { kicker: '手记', en: 'FIELD NOTES', title: '观察手记', sub: '把看见的微光，一枚一枚收进纸页。', foot: '二十枚印章 · 每一枚都由你亲手盖下' },
+  lives: { kicker: '列传', en: 'THE LIVES', title: '微光列传', sub: '瓶子记得每一个物种，也记得每一只。', foot: '有些微光熄灭了，但名字留了下来' },
+};
+function newEl(tag, cls, text) {
+  const el = document.createElement(tag);
+  if (cls) el.className = cls;
+  if (text != null) el.textContent = text;
+  return el;
+}
+function updatePanelBadges() {
+  if (!S) return;
+  setText('chronTabCount', String(S.chronicle.length));
+  setText('journalTabCount', `${S.journal.length}/${JOURNAL.length}`);
+  setText('livesTabCount', String(S.agents.length + S.lives.length)); // 列传 = 在世者 + 已故旧传
+  if (R.rightTab === 'journal') setText('entryCount', `${S.journal.length} / ${JOURNAL.length} 枚印章`);
+  else if (R.rightTab === 'lives') setText('entryCount', `${S.agents.length} 位在世 · ${S.lives.length} 则旧传`);
+  else setText('entryCount', `共 ${S.chronicle.length} 则`);
+}
+function syncOmenUi() {
+  if (!S) return;
+  const day = dayAt(S.time), cur = currentOmen(), next = omenAt(day + 1);
+  const strip = $('omenStrip');
+  if (strip) {
+    strip.classList.toggle('is-dew', cur === 'dew');
+    strip.classList.toggle('is-moon', cur === 'moon');
+    strip.title = `今日瓶兆：${OMEN_DEFS[cur].name}——${OMEN_DEFS[cur].short} 明日预告：${OMEN_DEFS[next].name}——${OMEN_DEFS[next].short}`;
+  }
+  setText('omenSeal', OMEN_DEFS[cur].seal); setText('omenName', OMEN_DEFS[cur].name); setText('omenNext', `明日 · ${OMEN_DEFS[next].name}`);
+}
+function setRightTab(tab) {
+  if (!RIGHT_TABS[tab]) tab = 'chron';
+  R.rightTab = tab;
+  document.querySelectorAll('.panel-tab').forEach(b => {
+    const on = b.dataset.panel === tab;
+    b.classList.toggle('is-active', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); b.tabIndex = on ? 0 : -1;
+  });
+  for (const k of ['chron', 'journal', 'lives']) {
+    const p = k === 'chron' ? $('timeline') : $(k + 'Pane');
+    if (p) p.hidden = k !== tab;
+  }
+  const meta = RIGHT_TABS[tab];
+  setText('panelKicker', meta.kicker); setText('panelKickerEn', meta.en); setText('panelTitle', meta.title);
+  setText('panelSub', meta.sub); setText('panelFoot', meta.foot);
+  const host = tab === 'chron' ? $('timeline') : $(tab + 'Pane'); if (host) host.scrollTop = 0;
+  updatePanelBadges();
+  if (tab === 'chron') rebuildTimeline();
+  else if (tab === 'journal') syncJournalUi(true);
+  else syncLivesUi(true);
+}
+function journalKey() { return S.journal.length + ':' + S.journal.map(j => j.id).join(','); }
+function syncJournalUi(force) {
+  const pane = $('journalPane'); if (!pane) return;
+  const key = journalKey(); if (!force && R.lastJournalKey === key) return;
+  R.lastJournalKey = key;
+  const top = pane.scrollTop;
+  const found = new Map(S.journal.map(j => [j.id, j]));
+  const frag = document.createDocumentFragment();
+  const head = newEl('div', 'journal-progress');
+  const row = newEl('div', 'jp-row');
+  row.append(newEl('span', 'jp-label', '已盖印'), newEl('b', 'jp-count', String(found.size)), newEl('span', 'jp-total', ' / ' + JOURNAL.length + ' 枚'));
+  row.append(newEl('em', 'jp-note', found.size === JOURNAL.length ? '手记已满' : '尚有空白页在等光'));
+  head.append(row);
+  const bar = newEl('div', 'jp-bar'); const fill = newEl('i'); fill.style.width = (found.size / JOURNAL.length * 100).toFixed(1) + '%'; bar.append(fill); head.append(bar);
+  const next = JOURNAL.find(it => !found.has(it.id));
+  const nextLine = newEl('p', 'jp-next', next ? `下一枚线索 · ${next.hint}` : '二十枚印章已经盖满，瓶中的故事仍在继续。');
+  nextLine.dataset.next = next ? next.id : '';
+  head.append(nextLine); frag.append(head);
+  const grid = newEl('div', 'stamp-grid');
+  for (const it of JOURNAL) {
+    const rec = found.get(it.id);
+    const card = newEl('article', 'stamp-card ' + (rec ? 'is-found' : 'is-locked'));
+    card.dataset.stamp = it.id; card.title = rec ? it.desc : `线索：${it.hint}`;
+    card.append(newEl('i', 'stamp-seal', rec ? it.seal : '？'));
+    const tx = newEl('div', 'stamp-text');
+    tx.append(newEl('b', 'stamp-title', rec ? it.title : '尚未盖印'));
+    tx.append(newEl('small', 'stamp-desc', rec ? `第 ${rec.day} 日 · ${periodInfo(rec.hour).name} 盖印` : it.hint));
+    card.append(tx); grid.append(card);
+  }
+  frag.append(grid);
+  pane.replaceChildren(frag); pane.scrollTop = top;
+}
+function livesSignature() {
+  let k = S.agents.length + '#' + R.followId + '#' + S.lives.length + '#' + (S.lives[0] ? S.lives[0].id + ':' + S.lives[0].titles.length : '');
+  for (const a of S.agents) k += '|' + a.id + ',' + (a.titles || []).length + ',' + (a.kids || 0) + ',' + (a.kills || 0) + ',' + (a.scares || 0) + ',' + (a.watched ? 1 : 0);
+  return k;
+}
+function lifeRow(rec, dead) {
+  const btn = newEl('button', 'life-row' + (dead ? ' is-dead' : '') + (R.followId === rec.id ? ' is-follow' : ''));
+  btn.type = 'button'; btn.dataset.life = String(rec.id); btn.dataset.dead = dead ? '1' : '0';
+  const orb = newEl('i', 'sp-orb'); orb.style.setProperty('--h', String(Math.round(rec.hue || 170)));
+  const main = newEl('span', 'life-main');
+  main.append(newEl('b', 'life-name', rec.name), newEl('small', 'life-sub', `${rec.spName || '微光'} · 第 ${rec.gen} 代`));
+  const tags = newEl('span', 'life-tags');
+  if (rec.titles && rec.titles.length) tags.append(newEl('em', 'life-badge', rec.titles[0] + (rec.titles.length > 1 ? ` +${rec.titles.length - 1}` : '')));
+  else tags.append(newEl('em', 'life-open', dead ? '一生平淡' : '故事待续'));
+  const arrow = newEl('span', 'life-arrow', '›'); arrow.setAttribute('aria-hidden', 'true');
+  btn.append(orb, main, tags, arrow);
+  btn.setAttribute('aria-label', `${rec.name}，${rec.spName || '微光'}，第 ${rec.gen} 代，${rec.titles && rec.titles.length ? rec.titles.join('、') : '暂无称号'}，${dead ? '已故' : '在世'}，点击端详列传`);
+  return btn;
+}
+function syncLivesUi(force) {
+  const pane = $('livesPane'); if (!pane) return;
+  const key = livesSignature(); if (!force && R.lastLivesKey === key) return;
+  R.lastLivesKey = key;
+  const top = pane.scrollTop;
+  const frag = document.createDocumentFragment();
+  const living = S.agents.slice().sort((a, b) => legendScore(b) - legendScore(a) || a.id - b.id);
+  const head = newEl('div', 'lives-head'); head.append(newEl('span', 'lives-head-label', '在世居民'), newEl('em', 'lives-head-note', `按生平事迹排序 · ${living.length} 位`)); frag.append(head);
+  if (!living.length) frag.append(newEl('p', 'lives-empty', '瓶里暂时没有居民。'));
+  for (const a of living) frag.append(lifeRow(livingLifeRecord(a), false));
+  if (S.lives.length) {
+    const h2 = newEl('div', 'lives-head'); h2.append(newEl('span', 'lives-head-label', '已故列传'), newEl('em', 'lives-head-note', `${S.lives.length} 则`)); frag.append(h2);
+    for (const rec of S.lives) frag.append(lifeRow(rec, true));
+  } else frag.append(newEl('p', 'lives-empty', '当一位居民做出值得记住的事，或走完一生，它的列传会被收在这里。'));
+  pane.replaceChildren(frag); pane.scrollTop = top;
+}
+function syncFollowUi() {
+  const bar = $('followBar'); if (!bar) return;
+  const a = R.followId != null ? S.agents.find(x => x.id === R.followId) : null;
+  const hint = $('hint');
+  if (!a) { if (!bar.hidden) bar.hidden = true; if (hint) hint.hidden = false; return; }
+  if (bar.hidden) bar.hidden = false;
+  if (hint) hint.hidden = true;
+  const sp = speciesById(a.sp);
+  setText('followName', a.name || '微光');
+  setText('followMeta', `${sp ? sp.name : '微光'} · 第 ${a.gen} 代 · ${STATE_WORD[a.state] || '漫游'}`);
+}
+function openBio(id) {
+  if (!S) return;
+  const a = S.agents.find(x => x.id === id);
+  const rec = a ? livingLifeRecord(a) : S.lives.find(l => l.id === id);
+  if (!rec) return;
+  hideTip();
+  R.modalOpen = true; R.bioId = id;
+  const bm = $('bioModal'); if (!bm) return;
+  bm.hidden = false;
+  const live = !!a;
+  const sig = $('bioSigil'); if (sig) sig.style.setProperty('--h', String(Math.round(rec.hue || 170)));
+  setText('bioKicker', `微光列传 · ${live ? '在世' : '已故'} · 第 ${rec.gen} 代`);
+  setText('bioName', `「${rec.name}」`);
+  setText('bioSpecies', `${rec.spName || '微光'} · ${live ? '此刻仍在发光' : '已归于瓶底'}`);
+  const chips = $('bioTitles'); if (chips) { chips.replaceChildren(); if (rec.titles && rec.titles.length) for (const t of rec.titles) chips.append(newEl('span', 'bio-title', t)); else chips.append(newEl('span', 'bio-title is-empty', '列传尚待落笔')); }
+  const body = $('bioBody'); if (body) { body.replaceChildren(); for (const p of bioParagraphs(rec)) body.append(newEl('p', '', p)); }
+  setText('bioMeta', `生于第 ${rec.bornDay} 日${rec.parentName ? ' · 亲代「' + rec.parentName + '」' : (rec.gen === 1 ? ' · 初代居民' : '')}`);
+  setText('bioQuote', live ? '它的故事，还在继续。' : '瓶子记得它曾亮过。');
+  const fb = $('bioFollowBtn');
+  if (fb) { if (live) { fb.hidden = false; const on = R.followId === rec.id; fb.dataset.mode = on ? 'stop' : 'follow'; fb.textContent = on ? '松开目光' : '跟随这束微光'; } else { fb.hidden = true; fb.dataset.mode = ''; fb.textContent = ''; } }
+  S.stats.readLives = (S.stats.readLives || 0) + 1;
+  checkJournal();
+  const cb = $('bioCloseBtn'); if (cb) { try { cb.focus({ preventScroll: true }); } catch (e) {} }
+}
+function closeBio() {
+  const bm = $('bioModal'); if (!bm || bm.hidden) return;
+  bm.hidden = true; R.bioId = null; R.modalOpen = !$('modal').hidden;
+  const ae = document.activeElement; if (ae && ae !== document.body && ae.blur) try { ae.blur(); } catch (e) {}
+}
+function toggleFollow(id) {
+  if (!S) return;
+  const a = S.agents.find(x => x.id === id); if (!a) return;
+  if (R.followId === id) {
+    R.followId = null; R.followName = ''; toast('轻轻移开了目光。');
+  } else {
+    R.followId = id; R.followName = a.name;
+    S.stats.followed = (S.stats.followed || 0) + 1;
+    if (!a.watched) { a.watched = true; grantTitle(a, '被看见'); }
+    toast(`开始跟随「${a.name}」。它游到哪儿，目光就跟到哪儿。`);
+  }
+  Sfx.play('tap'); R.lastLivesKey = ''; checkJournal(); syncFollowUi();
+  if (R.rightTab === 'lives') syncLivesUi(true);
 }
 
 function speciesKey() { return S.species.map(s => `${s.id}:${s.count}:${s.extinct ? 1 : 0}:${s.peak}:${s.maxGen}`).join('|') + '#' + R.focusSp; }
@@ -995,6 +1444,10 @@ function syncHud(force) {
   const key = speciesKey();
   if (force || key !== R.speciesKey) rebuildSpecies();
   if (!S.chronicle.length || S.chronicle[0].id !== R.lastEntryId) rebuildTimeline();
+  syncOmenUi();
+  syncFollowUi(); updatePanelBadges();
+  if (R.rightTab === 'journal') syncJournalUi(false);
+  else if (R.rightTab === 'lives') syncLivesUi(false);
 }
 
 /* ═══════════════════════ 9 · 交互、导出与留影 ═══════════════════════ */
@@ -1010,13 +1463,14 @@ function downloadBlob(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
-const HINTS = { dew: '按住瓶身拖动 · 洒下光露，看居民追光', feed: '轻点瓶内任意处 · 投下一枚养料', shake: '轻点瓶身 · 轻轻摇一摇，看居民四散' };
+const HINTS = { dew: '按住瓶身拖动 · 洒下光露，看居民追光', feed: '轻点瓶内任意处 · 投下一枚养料', shake: '轻点瓶身 · 轻轻摇一摇，看居民四散', observe: '轻点任意居民 · 端详它的列传，再决定是否跟随' };
 function setTool(t, silent) {
   if (!HINTS[t]) t = 'dew';
+  if (R.tool !== t) R.tipAgent = null;
   R.tool = t; R.dragging = false; R.pointer = null;
   document.querySelectorAll('.tool[data-tool]').forEach(b => { const on = b.dataset.tool === t; b.classList.toggle('is-active', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
   setText('hintText', HINTS[t]);
-  if (R.canvas) R.canvas.style.cursor = t === 'shake' ? 'grab' : 'crosshair';
+  if (R.canvas) R.canvas.style.cursor = t === 'shake' ? 'grab' : (t === 'observe' ? 'pointer' : 'crosshair');
   if (!silent) Sfx.play('tap');
 }
 function setSpeed(n, silent) {
@@ -1062,9 +1516,11 @@ function refreshTip() {
   R.tipAgent = a.id; R.tipTime = now;
   const sp = speciesById(a.sp); const h = Math.round((a.genes.hue + a.hueOff + 360) % 360);
   const en = Math.round(clamp(a.energy, 0, 100));
-  tip.innerHTML = `<div class="tip-name"><i style="--h:${h}"></i><span>${sp ? sp.name : '微光'}</span><em>第 ${a.gen} 代</em></div>` +
+  const nm = a.name || '微光';
+  tip.innerHTML = `<div class="tip-name"><i style="--h:${h}"></i><span class="tip-person">${nm}</span><em>${sp ? sp.name : '微光'} · 第 ${a.gen} 代</em></div>` +
     `<div class="tip-state">正在${STATE_WORD[a.state] || '漫游'} · 点亮 ${en}</div>` +
-    `<div class="tip-energy"><span>能量</span><div class="tip-bar"><i style="width:${en}%"></i></div><b>${en}</b></div>`;
+    `<div class="tip-energy"><span>能量</span><div class="tip-bar"><i style="width:${en}%"></i></div><b>${en}</b></div>` +
+    `<div class="tip-cue">${R.tool === 'observe' ? '轻点它 · 翻开这束微光的列传' : '4 端详 · 读它的列传'}</div>`;
   positionTip();
   tip.classList.add('is-on'); tip.setAttribute('aria-hidden', 'false');
 }
@@ -1087,7 +1543,9 @@ function doDew(x, y, first) {
   S.dew.push({ id: S.nextDew++, x: x + rand(-9, 9), y: y + rand(-8, 8), ttl: rand(16, 26), max: 26, vy: rand(3, 8), phase: rand(TAU), hue: rand(38, 54), size: rand(.8, 1.3) });
   spawnSparks(x, y, 2, 46, 14);
   Sfx.play('dew');
+  S.stats.dewSown = (S.stats.dewSown || 0) + 1;
   noteEvent('player-dew', '观察者洒下了一捧光露。细碎的金色落下来，整个瓶子都亮了亮。', 16);
+  checkJournal();
 }
 function doFeed(x, y) {
   if (!insideEllipse(x, y, .955)) return;
@@ -1101,7 +1559,9 @@ function doFeed(x, y) {
   S.stats.moss = Math.min(1.4, S.stats.moss + .16);
   spawnSparks(x, y, 14, 48, 55);
   Sfx.play('feed');
+  S.stats.fed = (S.stats.fed || 0) + 1;
   noteEvent('player-feed', '观察者投下一枚养料。苔藓悄悄舒展开来，瓶里多了一些可以分食的光。', 18);
+  checkJournal();
 }
 function doShake() {
   const now = performance.now();
@@ -1116,8 +1576,10 @@ function doShake() {
   }
   const p = randPoint(.5); spawnSparks(p.x, p.y, 18, rand(38, 56), 70);
   Sfx.play('shake');
+  S.stats.shakes = (S.stats.shakes || 0) + 1;
   noteEvent('player-shake', '观察者轻轻摇了摇瓶子。满瓶星火飞散，居民们四散奔逃——请慢一点，它们会害怕。', 24);
   hideTip();
+  checkJournal();
 }
 
 function exportChronicle() {
@@ -1130,6 +1592,7 @@ function exportChronicle() {
   L.push(`- 封存进度：第 ${day} 日 · ${periodInfo(hour).word}（${clockStr(hour)}）`);
   L.push(`- 栖居：${S.agents.length} 只 · 现存物种：${living} 个（曾出现 ${S.species.length} 个） · 共生指数：${healthIndex()}`);
   L.push(`- 出生：${S.stats.births} 次 · 告别：${S.stats.deaths} 次 · 纪年：${S.chronicle.length} 则`);
+  L.push(`- 今日瓶兆：${OMEN_DEFS[currentOmen()].name}（${OMEN_DEFS[currentOmen()].short}） · 明日预告：${OMEN_DEFS[omenAt(day + 1)].name}`);
   L.push(`- 导出时间：${new Date().toLocaleString('zh-CN')}`, '');
   L.push('## 一 · 瓶中图鉴', '');
   L.push('| 物种 | 食性 | 状态 | 现存 | 峰值 | 已传至 | 生于 | 亲缘 |');
@@ -1139,6 +1602,29 @@ function exportChronicle() {
   }
   L.push('', '## 二 · 编年纪事（由近及远）', '');
   for (const e of S.chronicle) { L.push(`### 第 ${e.day} 日 · ${periodInfo(e.hour).name} ｜ ${KIND_LABEL[e.kind] || '瓶语'}`, '', e.text, ''); }
+  L.push('## 三 · 微光列传', '');
+  const notable = S.agents.filter(a => (a.titles || []).length).sort((a, b) => legendScore(b) - legendScore(a) || a.id - b.id);
+  L.push(`> 在世 ${S.agents.length} 位，其中 ${notable.length} 位已有称号；已故列传 ${S.lives.length} 则。`, '');
+  for (const a of notable) {
+    const rec = livingLifeRecord(a);
+    L.push(`### 「${rec.name}」· ${rec.spName} · 第 ${rec.gen} 代${rec.titles.length ? ' · ' + rec.titles.join(' / ') : ''}`, '');
+    for (const p of bioParagraphs(rec)) L.push(p);
+    L.push('');
+  }
+  for (const rec of S.lives) {
+    L.push(`### 「${rec.name}」· ${rec.spName} · 第 ${rec.gen} 代 · 已故${rec.titles && rec.titles.length ? ' · ' + rec.titles.join(' / ') : ''}`, '');
+    for (const p of bioParagraphs(rec)) L.push(p);
+    L.push('');
+  }
+  if (!notable.length && !S.lives.length) L.push('（列传还是空白的。给某位居民一点关注，或等一等时间。）', '');
+  L.push('## 四 · 观察手记', '');
+  L.push(`已盖印 ${S.journal.length} / ${JOURNAL.length} 枚。`, '');
+  for (const it of JOURNAL) {
+    const rec = S.journal.find(j => j.id === it.id);
+    if (rec) L.push(`- [x] ${it.title} —— 第 ${rec.day} 日 · ${periodInfo(rec.hour).name} 盖印。${it.desc}`);
+    else L.push(`- [ ] ${it.title} —— 线索：${it.hint}`);
+  }
+  L.push('');
   L.push('---', '', '*微光瓶 Glowbottle · 一次关于光、偶然与时间的观察。*');
   downloadBlob(new Blob([L.join('\n')], { type: 'text/markdown;charset=utf-8' }), `微光瓶纪年_第${day}日.md`);
   toast('纪年已导出为 Markdown 文档。');
@@ -1236,11 +1722,14 @@ function closeModal() { const modal = $('modal'); if (modal) modal.hidden = true
 function startFresh() {
   R.dragging = false; R.pointer = null; hideTip(); R.focusSp = null; R.sparks = []; R.acc = 0; R.dewAcc = 0;
   R.lastEntryId = null; R.speciesKey = ''; R.paused = false;
+  R.followId = null; R.followName = ''; R.bioId = null; R.lastJournalKey = ''; R.lastLivesKey = ''; R.rightTab = 'chron';
+  const bm = $('bioModal'); if (bm) bm.hidden = true;
+  const fb = $('followBar'); if (fb) fb.hidden = true;
   const sound = S ? S.settings.sound !== false : true;
   S = blankWorld(sound);
   populateWorld();
   R.byId = new Map(S.agents.map(a => [a.id, a]));
-  applyPauseUi(); rebuildSpecies(); rebuildTimeline(); syncHud(true); drawSparkline();
+  applyPauseUi(); rebuildSpecies(); setRightTab('chron'); rebuildTimeline(); syncHud(true); drawSparkline();
   saveGame();
 }
 function enterFromIntro() {
@@ -1282,6 +1771,17 @@ function bindUi() {
     if (R.paused) { toast('时光暂停着——先按空格，或点底部中间的继续键。'); return; }
     if (R.modalOpen) return;
     if (R.tool === 'shake') { doShake(); return; }
+    if (R.tool === 'observe') {
+      const sc = R.W / 420; let best = null, bd = Infinity;
+      for (const a of S.agents) {
+        if (a.dead) continue;
+        const dx = a.x - p.x, dy = a.y - p.y, d2 = dx * dx + dy * dy;
+        const rr = Math.max(18 * sc, (13 + a.genes.size * 9) * sc);
+        if (d2 < rr * rr && d2 < bd) { bd = d2; best = a; }
+      }
+      if (best) openBio(best.id); else toast('轻点一只居民，才能翻开它的列传。');
+      return;
+    }
     if (!insideEllipse(p.x, p.y, .955)) return;
     if (R.tool === 'feed') { doFeed(p.x, p.y); return; }
     // 光露：按住拖动持续洒下
@@ -1341,18 +1841,44 @@ function bindUi() {
     rebuildSpecies(); Sfx.play('tap');
   });
 
+  // 右栏页签、跟随条与列传
+  document.querySelectorAll('.panel-tab').forEach(b => b.addEventListener('click', () => setRightTab(b.dataset.panel)));
+  const livesPane = $('livesPane');
+  if (livesPane) livesPane.addEventListener('click', e => {
+    const row = e.target.closest('.life-row'); if (!row) return;
+    openBio(Number(row.dataset.life));
+  });
+  const bioClose = $('bioCloseBtn'); if (bioClose) bioClose.addEventListener('click', closeBio);
+  const bioDone = $('bioDoneBtn'); if (bioDone) bioDone.addEventListener('click', closeBio);
+  const bioFollow = $('bioFollowBtn'); if (bioFollow) bioFollow.addEventListener('click', () => { const id = R.bioId; closeBio(); if (id != null) toggleFollow(id); });
+  const bioModal = $('bioModal'); if (bioModal) bioModal.addEventListener('pointerdown', e => { if (e.target === bioModal) closeBio(); });
+  const followStop = $('btnFollowStop'); if (followStop) followStop.addEventListener('click', () => { if (R.followId != null) toggleFollow(R.followId); });
+  const followBio = $('btnFollowBio'); if (followBio) followBio.addEventListener('click', () => { if (R.followId != null) openBio(R.followId); });
+
   window.addEventListener('keydown', e => {
+    const bio = $('bioModal');
+    if (bio && !bio.hidden) { if (e.key === 'Escape') { e.preventDefault(); closeBio(); } return; }
     const modal = $('modal');
     if (!modal.hidden) { if (e.key === 'Escape') { e.preventDefault(); closeModal(); } return; }
     if (!R.started) return;
     const t = e.target; const tag = t && t.tagName ? t.tagName.toLowerCase() : '';
     if (t && t.closest && t.closest('.sp-card')) return; // 图鉴卡片自己处理 Enter / Space
+    const tabBtn = t && t.closest ? t.closest('.panel-tab') : null;
+    if (tabBtn && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+      e.preventDefault();
+      const order = ['chron', 'journal', 'lives'];
+      const nxt = order[(order.indexOf(R.rightTab) + (e.key === 'ArrowRight' ? 1 : order.length - 1)) % order.length];
+      setRightTab(nxt);
+      const nb = document.querySelector(`.panel-tab[data-panel="${nxt}"]`); if (nb) try { nb.focus(); } catch (_) {}
+      return;
+    }
     if (tag === 'button' || tag === 'input' || tag === 'textarea') { if (e.key === ' ') return; }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === ' ') { e.preventDefault(); togglePause(); }
     else if (e.key === '1') setTool('dew');
     else if (e.key === '2') setTool('feed');
     else if (e.key === '3') setTool('shake');
+    else if (e.key === '4') setTool('observe');
     else if (e.key === 'Escape') { R.focusSp = null; rebuildSpecies(); hideTip(); }
   });
 
@@ -1411,6 +1937,7 @@ function init() {
   bindUi();
   setTool('dew', true); setSpeed(1, true); applyPauseUi();
   const sb = $('btnSound'); if (sb) sb.setAttribute('aria-pressed', S.settings.sound !== false ? 'true' : 'false');
+  setRightTab('chron');
   rebuildSpecies(); rebuildTimeline(); syncHud(true); drawSparkline();
   R.lastTick = performance.now(); R.lastSave = performance.now();
   requestAnimationFrame(loop);
@@ -1431,9 +1958,13 @@ function init() {
         living: S.species.filter(s => !s.extinct).map(s => `${s.name}×${s.count}`), births: S.stats.births, deaths: S.stats.deaths,
         deathHunt: S.stats.deathHunt || 0, deathStarve: S.stats.deathStarve || 0, deathOld: S.stats.deathOld || 0, maxPop: S.stats.maxPop,
         health: healthIndex(), lastEntries: S.chronicle.slice(0, 4).map(e => `[${e.kind}] ${e.text}`),
+        omen: OMEN_DEFS[currentOmen()].name, omenKey: currentOmen(), nextOmen: OMEN_DEFS[omenAt(dayAt(S.time) + 1)].name,
+        journal: S.journal.map(j => j.id), journalCount: S.journal.length, lives: S.lives.length, followId: R.followId, followName: R.followName,
+        rightTab: R.rightTab, bioId: R.bioId, readLives: S.stats.readLives || 0,
+        tool: R.tool, paused: R.paused, speed: R.speed,
       };
     },
-    saveGame, setTool, setSpeed, togglePause, startFresh,
+    saveGame, setTool, setSpeed, togglePause, startFresh, openBio, closeBio, toggleFollow, setRightTab, checkJournal, JOURNAL,
     feed(x, y) { doFeed(x, y); }, dew(x, y) { for (let i = 0; i < 5; i++) doDew(x, y, i === 0); }, shake() { doShake(); },
   };
 }
