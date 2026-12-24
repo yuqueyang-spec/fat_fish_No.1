@@ -1232,3 +1232,54 @@ body.fx-shake .scenery { animation: twTremor .56s cubic-bezier(.36, .07, .19, .9
   .tw-wash, .tw-grade, .tw-stars, .tw-cloud, .tw-birds path, .tw-branch path, .tw-blossom circle, .tw-hill-far, .tw-hill-near { transition-duration: .2s !important; }
   body.fx-shake .scenery { animation: none !important; }
 }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   v2.2 · 流畅预算
+   窗景的星尘 / 云 / 光束 / 飞鸟、幕后的极光与星海，以及瓶外晕光与焦散，
+   都是大面积的常驻动画。它们每帧都会让 GPU 重做模糊与混合，实测会把
+   1440×900 的帧率从约 70 fps 压到 35 fps 左右。这里把它们定格成一张
+   仍然完整的画：四时转换的淡入、端详的微光、工具触发的整窗回响、
+   幕启和抽屉滑入等「有回应的动效」全部保留；屋里的暖尘与焦点光斑
+   继续由主画布的浮尘层轻轻带动。动画的对象换成更轻的那一层，房间
+   并不会静下来。
+   ══════════════════════════════════════════════════════════════════════════ */
+.tw-window *, .aurora, .ambient-stars, .amb, .bottle-aura, .bottle-caustics,
+.intro::before, .intro-motes i { animation: none !important; }
+
+/* 幕后的三层 110px 模糊光斑、极光与颗粒叠层虽然静止了，仍让合成器每一帧
+   重做整屏混合。它们本来就只是瓶外的环境光，直接改由 .ambient 自己的
+   多重径向渐变来画：没有模糊图层，没有混合图层，色彩一眼还是那个傍晚。 */
+body {
+  --amb-core-1: #261c20; --amb-core-2: #0c1118; --amb-core-3: #03060b;
+  --amb-glow-a: rgba(20, 104, 118, .42); --amb-glow-b: rgba(122, 80, 30, .34);
+}
+body[data-phase="dusk"] {
+  --amb-core-1: #261c20; --amb-core-2: #0c1118; --amb-core-3: #03060b;
+  --amb-glow-a: rgba(20, 104, 118, .42); --amb-glow-b: rgba(122, 80, 30, .34);
+}
+body[data-phase="night"] {
+  --amb-core-1: #0a172d; --amb-core-2: #060d18; --amb-core-3: #02040a;
+  --amb-glow-a: rgba(28, 82, 158, .40); --amb-glow-b: rgba(86, 66, 144, .28);
+}
+body[data-phase="dawn"] {
+  --amb-core-1: #1f2426; --amb-core-2: #0a1319; --amb-core-3: #03060b;
+  --amb-glow-a: rgba(34, 98, 118, .32); --amb-glow-b: rgba(124, 86, 60, .30);
+}
+body[data-phase="day"] {
+  --amb-core-1: #10323a; --amb-core-2: #07171f; --amb-core-3: #02070c;
+  --amb-glow-a: rgba(46, 142, 144, .38); --amb-glow-b: rgba(122, 102, 64, .18);
+}
+.ambient > * { display: none !important; }
+.ambient {
+  background:
+    radial-gradient(760px 640px at 14% 16%, var(--amb-glow-a), transparent 68%),
+    radial-gradient(820px 660px at 88% 86%, var(--amb-glow-b), transparent 70%),
+    radial-gradient(520px 460px at 48% 44%, rgba(22, 78, 92, .18), transparent 72%),
+    radial-gradient(120% 96% at 50% 46%, var(--amb-core-1) 0%, var(--amb-core-2) 44%, var(--amb-core-3) 100%) !important;
+}
+
+/* mix-blend-mode 让这些窗景叠层每一帧都和被它盖住的动态画布重新混合。
+   它们都是低透明度的增亮层，改回普通 alpha 混合视觉几乎一致，却省掉了
+   整屏的隔离组与混合合成——这是 1080p 也能稳定 60 帧的关键。 */
+.tw-stars, .tw-cloud, .tw-beam, .tw-glare, .tw-glow, .tw-grade,
+.tw-scene-grain, .bottle-caustics, .tw-sill-grain, .grain { mix-blend-mode: normal !important; }

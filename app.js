@@ -1074,7 +1074,9 @@ function stageSeedMotes() {
 function resizeStage() {
   const cv = R.stage; if (!cv || !R.stageCtx) return;
   const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  // 浮尘是柔光，不需要 2× 超采样；封顶 1.5× 省下约一半的整屏填充像素。
+  // 注意不要低于 1×：画布再被 CSS 放大时会多一次整屏重采样，实测反而更慢。
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
   const pw = Math.round(w * dpr), ph = Math.round(h * dpr);
   const changed = (w !== R.SW || h !== R.SH || dpr !== R.stageDpr);
   if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; }
@@ -1130,11 +1132,11 @@ function resetStageFx() {
 
 function renderStage(now) {
   const c = R.stageCtx; if (!c || !R.SW || !R.SH) return;
+  if (!R.started || document.hidden) { R.stageLast = now; return; }
   const W = R.SW, H = R.SH;
   const dt = Math.min(.05, Math.max(0, (now - (R.stageLast || now)) / 1000));
   R.stageLast = now;
   c.clearRect(0, 0, W, H);
-  if (!R.started || document.hidden) return;
   const t = now / 1000, phase = document.body.dataset.phase || 'dusk';
   const vis = R.stageReduced ? .42 : 1;
   const ptr = R.stagePointer;
@@ -1213,7 +1215,8 @@ function resizeCanvas() {
   const rect = R.canvas.getBoundingClientRect();
   const w = Math.round(rect.width), h = Math.round(rect.height);
   if (w < 40 || h < 40) return; // 布局尚未完成
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  // 瓶内是发光粒子与柔光，不是细字；把像素比封顶在 1.5× 足以保持晶莹，同时明显减少填充与内存
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
   const oldW = R.W, oldH = R.H;
   const pw = Math.round(w * dpr), ph = Math.round(h * dpr);
   if (R.canvas.width !== pw || R.canvas.height !== ph) { R.canvas.width = pw; R.canvas.height = ph; }
@@ -1228,6 +1231,7 @@ function resizeCanvas() {
   }
   buildDecor();
   if (R.stage) resizeStage();
+  if (S && !R.started) render(); // 序幕仍盖在上面时，只在尺寸变化后重画一次底图
 }
 
 function render() {
@@ -1762,15 +1766,19 @@ function rebuildSpecies() {
 function syncHud(force) {
   if (!S) return;
   const hour = hourAt(S.time), pi = periodInfo(hour);
-  setText('dayNum', String(dayAt(S.time)));
-  setText('clock', clockStr(hour)); setText('periodGlyph', pi.glyph); setText('periodWord', pi.word);
-  setText('pillDay', `第 ${dayAt(S.time)} 日`);
-  setText('pillClock', clockStr(hour));
-  setText('pillPeriod', pi.word);
+  const hourKey = `${dayAt(S.time)}|${clockStr(hour)}|${pi.glyph}|${hour.toFixed(2)}`;
+  if (force || R.hudHourKey !== hourKey) {
+    R.hudHourKey = hourKey;
+    setText('dayNum', String(dayAt(S.time)));
+    setText('clock', clockStr(hour)); setText('periodGlyph', pi.glyph); setText('periodWord', pi.word);
+    setText('pillDay', `第 ${dayAt(S.time)} 日`);
+    setText('pillClock', clockStr(hour));
+    setText('pillPeriod', pi.word);
+    const dial = $('dial'); if (dial) dial.style.setProperty('--p', (hour / 24 * 100).toFixed(1));
+    const bar = $('dayBar'); if (bar) bar.style.width = (hour / 24 * 100).toFixed(1) + '%';
+  }
   const phase = phaseName(hour);
   if (document.body.dataset.phase !== phase) document.body.dataset.phase = phase;
-  const dial = $('dial'); if (dial) dial.style.setProperty('--p', (hour / 24 * 100).toFixed(1));
-  const bar = $('dayBar'); if (bar) bar.style.width = (hour / 24 * 100).toFixed(1) + '%';
   const now = performance.now();
   if (!force && now - R.lastHud < 180) return;
   R.lastHud = now;
@@ -1837,12 +1845,14 @@ function hideTip() {
 }
 function positionTip() {
   const tip = $('agentTip'); const m = R.mouse; if (!tip || !m) return;
-  const vw = window.innerWidth, vh = window.innerHeight, tw = tip.offsetWidth || 198, th = tip.offsetHeight || 92;
+  const vw = window.innerWidth, vh = window.innerHeight, tw = R.tipW || 198, th = R.tipH || 92;
   let left = m.clientX + 18, top = m.clientY + 16;
   if (left + tw > vw - 10) left = m.clientX - tw - 14;
   if (left < 8) left = 8;
   if (top + th > vh - 10) top = m.clientY - th - 12;
   if (top < 8) top = 8;
+  if (R.tipLeft === left && R.tipTop === top) return;
+  R.tipLeft = left; R.tipTop = top;
   tip.style.left = left + 'px'; tip.style.top = top + 'px';
 }
 function refreshTip() {
@@ -1859,6 +1869,8 @@ function refreshTip() {
     `<div class="tip-state">正在${STATE_WORD[a.state] || '漫游'} · 点亮 ${en}</div>` +
     `<div class="tip-energy"><span>能量</span><div class="tip-bar"><i style="width:${en}%"></i></div><b>${en}</b></div>` +
     `<div class="tip-cue">${R.tool === 'observe' ? '轻点它 · 翻开这束微光的列传' : '4 端详 · 读它的列传'}</div>`;
+  // 文案只在悬停对象/状态改变时才变；量一次尺寸，之后的逐帧跟随不再触发布局回流
+  R.tipW = tip.offsetWidth; R.tipH = tip.offsetHeight; R.tipLeft = null; R.tipTop = null;
   positionTip();
   tip.classList.add('is-on'); tip.setAttribute('aria-hidden', 'false');
 }
@@ -2084,6 +2096,7 @@ function startFresh() {
   applyPauseUi(); rebuildSpecies(); setRightTab('chron'); rebuildTimeline(); syncHud(true); drawSparkline();
   saveGame();
   wakeUi();
+  render();
 }
 function enterFromIntro() {
   if (R.started) return;
@@ -2306,10 +2319,11 @@ function loop(now) {
       while (R.dewAcc >= .075) { R.dewAcc -= .075; doDew(R.pointer.x, R.pointer.y, false); }
     }
   }
-  if (S) {
+  // 序幕遮着的时候世界是静止的，底图已经画好；不必每一帧在帘子后面重画两张画布
+  if (S && R.started) {
     render();
     syncHud(false);
-    if (R.started) refreshTip();
+    refreshTip();
   }
   renderStage(now);
   if (R.started && now - R.lastSave > 4000) { saveGame(); R.lastSave = now; }
@@ -2338,6 +2352,7 @@ function init() {
   const sb = $('btnSound'); if (sb) sb.setAttribute('aria-pressed', S.settings.sound !== false ? 'true' : 'false');
   setRightTab('chron');
   rebuildSpecies(); rebuildTimeline(); syncHud(true); drawSparkline();
+  render(); // 给序幕留一张静态的瓶中底图；进入后由主循环接管
   R.lastTick = performance.now(); R.lastSave = performance.now();
   requestAnimationFrame(loop);
 
