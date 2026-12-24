@@ -1283,3 +1283,54 @@ body[data-phase="day"] {
    整屏的隔离组与混合合成——这是 1080p 也能稳定 60 帧的关键。 */
 .tw-stars, .tw-cloud, .tw-beam, .tw-glare, .tw-glow, .tw-grade,
 .tw-scene-grain, .bottle-caustics, .tw-sill-grain, .grain { mix-blend-mode: normal !important; }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   v2.3 · 内壁水珠：玻璃里的第二层天气
+   静态水珠只做 opacity / color 的时段变化；两枚下滑的水珠用极小的
+   translate3d，不改背景、不重排。直接画在瓶体裁切之内，随四时换色温。
+   ══════════════════════════════════════════════════════════════════════════ */
+.inner-dew {
+  position: absolute; inset: 0; z-index: 4; overflow: hidden; border-radius: inherit;
+  pointer-events: none; --bead-op: .8; --bead-rim: 206, 236, 226;
+}
+.inner-dew i {
+  position: absolute; left: var(--x); top: var(--y); display: block;
+  width: calc(var(--s, 5px) * 1.45); height: calc(var(--s, 5px) * 1.72);
+  border-radius: 48% 52% 50% 50% / 42% 42% 58% 58%;
+  transform: rotate(var(--rot, 0deg));
+  opacity: var(--bead-op); transition: opacity 1.4s ease;
+  background:
+    radial-gradient(circle at 34% 26%,
+      rgba(255, 255, 255, .92) 0 8%,
+      rgba(var(--bead-rim), .52) 20%,
+      rgba(var(--bead-rim), .16) 48%,
+      rgba(20, 60, 72, .18) 76%,
+      rgba(255, 255, 255, .07) 100%);
+  box-shadow:
+    inset -1px -2px 2px rgba(2, 16, 24, .35),
+    0 2px 5px rgba(0, 0, 0, .28),
+    0 0 8px rgba(var(--bead-rim), .18);
+}
+.inner-dew i::after {
+  content: ""; position: absolute; left: 24%; top: 19%; width: 24%; height: 18%;
+  border-radius: 50%; background: rgba(255, 255, 255, .85); filter: none;
+}
+.inner-dew i.run {
+  will-change: transform, opacity;
+  transform: translate3d(0, 0, 0) rotate(var(--rot, 0deg));
+  animation: beadRun var(--dur, 26s) linear infinite;
+  animation-delay: var(--dl, 0s);
+}
+@keyframes beadRun {
+  0% { opacity: 0; transform: translate3d(0, 0, 0) rotate(var(--rot, 0deg)) scale(.72); }
+  7% { opacity: var(--bead-op); transform: translate3d(0, calc(var(--s) * 1.1), 0) rotate(var(--rot, 0deg)) scale(1); }
+  56% { opacity: var(--bead-op); }
+  72%, 100% { opacity: 0; transform: translate3d(calc(var(--s) * -.9), calc(var(--s) * 18), 0) rotate(var(--rot, 0deg)) scale(.92); }
+}
+body[data-phase="night"] .inner-dew { --bead-op: .98; --bead-rim: 186, 216, 255; }
+body[data-phase="dawn"] .inner-dew { --bead-op: .94; --bead-rim: 255, 216, 188; }
+body[data-phase="day"] .inner-dew { --bead-op: .58; --bead-rim: 215, 250, 235; }
+body[data-phase="dusk"] .inner-dew { --bead-op: .88; --bead-rim: 255, 208, 164; }
+@media (prefers-reduced-motion: reduce) {
+  .inner-dew i.run { animation: none !important; opacity: var(--bead-op); }
+}

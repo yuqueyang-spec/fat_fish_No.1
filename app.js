@@ -168,6 +168,8 @@ const R = {   // 运行时资源（不存档）
   stage: null, stageCtx: null, SW: 0, SH: 0, stageDpr: 1, stageMotes: [], stageP: [],
   stageLast: 0, stageReduced: false, stagePointer: { x: -9999, y: -9999, t: 0 },
   sillY: 0, fxTimers: {},
+  // v2.3 · 瓶内微地貌与四时色调（静态预渲染，不存档）
+  terrarium: null, mood: null,
 };
 
 /* ═══════════════════════ 3 · 世界创建、物种与存档 ═══════════════════════ */
@@ -1029,6 +1031,34 @@ const Sfx = {
 /* ═══════════════════════ 7 · 渲染 ═══════════════════════ */
 function mixRGB(a, b, t) { return `rgb(${Math.round(lerp(a[0], b[0], t))},${Math.round(lerp(a[1], b[1], t))},${Math.round(lerp(a[2], b[2], t))})`; }
 
+/* v2.3 · 瓶内四时色调：和窗外同一套时段，但换成一瓶自己的颜色。
+   用少量关键色做连续插值（不新增动画循环），所以时间流动时瓶内也会慢慢换气。 */
+const BOTTLE_MOODS = {
+  night: { top: [4, 10, 22], mid: [8, 20, 36], bottom: [12, 28, 46], beam: [150, 188, 255], halo: [118, 154, 232], wash: [80, 106, 180], beamA: .028, haloA: .14, washA: .07 },
+  dawn: { top: [13, 27, 36], mid: [30, 50, 56], bottom: [72, 62, 57], beam: [255, 197, 158], halo: [255, 188, 150], wash: [232, 150, 122], beamA: .062, haloA: .17, washA: .12 },
+  day: { top: [12, 40, 52], mid: [24, 72, 74], bottom: [36, 82, 72], beam: [200, 244, 226], halo: [166, 240, 220], wash: [128, 224, 184], beamA: .08, haloA: .21, washA: .065 },
+  dusk: { top: [16, 19, 38], mid: [40, 35, 59], bottom: [78, 55, 52], beam: [255, 182, 114], halo: [255, 176, 118], wash: [240, 150, 92], beamA: .066, haloA: .17, washA: .12 },
+};
+const BOTTLE_MOOD_KEYS = [[0, 'night'], [4.6, 'night'], [6.4, 'dawn'], [8.4, 'day'], [16.2, 'day'], [18.5, 'dusk'], [20.6, 'night'], [24, 'night']];
+const BOTTLE_MOOD_VECS = ['top', 'mid', 'bottom', 'beam', 'halo', 'wash'];
+const BOTTLE_MOOD_SCALARS = ['beamA', 'haloA', 'washA'];
+function rgbaStr(rgb, alpha) {
+  return `rgba(${Math.round(rgb[0])},${Math.round(rgb[1])},${Math.round(rgb[2])},${Math.max(0, Math.min(1, alpha)).toFixed(3)})`;
+}
+function bottleMood(hour) {
+  const q = Math.round(hour * 20) / 20; // 每 0.05 游戏小时（约半秒真实时间）才重算一次
+  if (R.mood && R.mood.q === q) return R.mood;
+  let i = 0;
+  while (i < BOTTLE_MOOD_KEYS.length - 2 && hour > BOTTLE_MOOD_KEYS[i + 1][0]) i++;
+  const a = BOTTLE_MOOD_KEYS[i], b = BOTTLE_MOOD_KEYS[i + 1];
+  let t = clamp((hour - a[0]) / Math.max(1e-6, b[0] - a[0]), 0, 1); t = t * t * (3 - 2 * t);
+  const A = BOTTLE_MOODS[a[1]], B = BOTTLE_MOODS[b[1]], out = { q };
+  for (const k of BOTTLE_MOOD_VECS) out[k] = A[k].map((v, j) => v + (B[k][j] - v) * t);
+  for (const k of BOTTLE_MOOD_SCALARS) out[k] = A[k] + (B[k] - A[k]) * t;
+  R.mood = out;
+  return out;
+}
+
 function spriteFor(hue) {
   if (!R.sprites) R.sprites = new Map();
   const key = ((Math.round(hue / 6) * 6) % 360 + 360) % 360;
@@ -1197,6 +1227,215 @@ function renderStage(now) {
   c.restore();
 }
 
+function seedRng(seed) {
+  let a = (seed >>> 0) || 1;
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+/* v2.3 · 瓶底微地貌：
+   三层苔丘、石块、一截沉木、蕨草与几朵小菌子/苔花。
+   全部画进一张离屏画布，只在尺寸或瓶子种子变化时重画；主循环只贴一次图。
+   不使用任何 blur/filter，纯渐变和路径，所以几乎不增加每帧渲染成本。 */
+function buildTerrarium() {
+  if (!R.W || !R.H) return;
+  const W = R.W, H = R.H, dpr = R.dpr || 1, sc = Math.max(.68, W / 420);
+  const seed = (S && Number.isFinite(+S.createdAt) ? +S.createdAt : 20261224) >>> 0;
+  const rnd = seedRng((seed ^ 0x9e3779b9) >>> 0), rr = (a, b) => a + (b - a) * rnd();
+  const gauss = (x, c, w) => Math.exp(-Math.pow((x - c) / Math.max(1, w), 2));
+  let cv = R.terrarium; if (!cv) cv = R.terrarium = document.createElement('canvas');
+  const pw = Math.max(1, Math.round(W * dpr)), ph = Math.max(1, Math.round(H * dpr));
+  if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; }
+  const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
+  c.lineJoin = 'round'; c.lineCap = 'round'; c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
+
+  // ── 1. 三层起伏的苔丘（每一瓶用 createdAt 播种，地貌固定而略有不同） ──
+  const ph0 = rr(0, TAU), ph1 = rr(0, TAU), ph2 = rr(0, TAU);
+  const j0 = rr(0, 1), j1 = rr(0, 1), j2 = rr(0, 1);
+  const far = x => H * (.862 - .016 * j0) - H * (.054 * gauss(x, W * (.27 + .05 * j0), W * .20) + .032 * gauss(x, W * (.72 + .04 * j1), W * .18)) + H * .006 * Math.sin(x / W * TAU * 1.15 + ph0);
+  const mid = x => H * (.917 - .010 * j1) - H * (.040 * gauss(x, W * (.47 + .07 * j2), W * .20) + .026 * gauss(x, W * .905, W * .11)) + H * .005 * Math.sin(x / W * TAU * 1.55 + ph1);
+  const near = x => H * (.955 - .008 * j2) - H * (.037 * gauss(x, W * (.29 + .04 * j0), W * .185) + .029 * gauss(x, W * .715, W * .125)) + H * .004 * Math.sin(x / W * TAU * 1.9 + ph2);
+  const step = Math.max(3, W / 120);
+  function fillRidge(fn, stops, rim) {
+    c.beginPath(); c.moveTo(-24, H + 24); c.lineTo(-24, fn(-24));
+    for (let x = -24 + step; x < W + 24; x += step) c.lineTo(x, fn(x));
+    c.lineTo(W + 24, fn(W + 24)); c.lineTo(W + 24, H + 24); c.closePath();
+    const lg = c.createLinearGradient(0, H * .77, 0, H);
+    for (const s of stops) lg.addColorStop(s[0], s[1]);
+    c.fillStyle = lg; c.fill();
+    if (rim) {
+      c.strokeStyle = rim; c.lineWidth = Math.max(.8, .95 * sc);
+      c.beginPath();
+      for (let x = -24, k = 0; x <= W + 24; x += step, k++) { const y = fn(x); if (!k) c.moveTo(x, y); else c.lineTo(x, y); }
+      c.stroke();
+    }
+  }
+  function sprinkle(fn, n, aMin, aMax) {
+    for (let i = 0; i < n; i++) {
+      const x = rr(-12, W + 12), y = rr(fn(x) + H * .012, H + 4);
+      if (y > H + 2) continue;
+      const al = rr(aMin, aMax);
+      c.fillStyle = rnd() < .36 ? `rgba(206,238,186,${al.toFixed(3)})` : `rgba(93,190,146,${al.toFixed(3)})`;
+      c.beginPath(); c.arc(x, y, rr(.45, 1.45) * sc, 0, TAU); c.fill();
+    }
+  }
+  function mist(y, h, alpha) {
+    const mg = c.createLinearGradient(0, y - h, 0, y + h);
+    mg.addColorStop(0, 'rgba(170,232,214,0)'); mg.addColorStop(.5, `rgba(170,232,214,${alpha})`); mg.addColorStop(1, 'rgba(170,232,214,0)');
+    c.fillStyle = mg; c.fillRect(0, y - h, W, h * 2);
+  }
+  // ── 2. 小植物、石头、菌子的低分辨率笔画工具 ──
+  function tuft(bx, by, n, spread, height, alpha) {
+    for (let i = 0; i < n; i++) {
+      const q = n > 1 ? i / (n - 1) : .5;
+      const ang = (q - .5) * spread + rr(-.15, .15);
+      const len = height * rr(.55, 1);
+      const x0 = bx + (q - .5) * W * .022;
+      const tipx = x0 + Math.sin(ang) * len * 1.08, tipy = by - Math.cos(ang) * len;
+      const cx = x0 + Math.sin(ang) * len * .28 + rr(-.12, .12) * len, cy = by - Math.cos(ang) * len * .58;
+      c.strokeStyle = `hsla(${rr(136, 156).toFixed(0)}, ${Math.round(43 + rr(0, 12))}%, ${Math.round(36 + rr(0, 13))}%, ${(alpha * rr(.68, 1)).toFixed(3)})`;
+      c.lineWidth = Math.max(.65, rr(.75, 1.35) * sc);
+      c.beginPath(); c.moveTo(x0, by); c.quadraticCurveTo(cx, cy, tipx, tipy); c.stroke();
+      if (i % 4 === 1) {
+        c.fillStyle = `rgba(235,224,172,${(alpha * .55).toFixed(3)})`;
+        c.beginPath(); c.ellipse(tipx, tipy, Math.max(1, 1.5 * sc), Math.max(.6, .85 * sc), ang, 0, TAU); c.fill();
+      }
+    }
+  }
+  function sprig(bx, by, len, bend, alpha) {
+    const hue = rr(136, 154);
+    c.save(); c.translate(bx, by);
+    c.strokeStyle = `hsla(${hue.toFixed(0)},45%,44%,${(alpha * .85).toFixed(3)})`;
+    c.lineWidth = Math.max(.75, .95 * sc);
+    c.beginPath(); c.moveTo(0, 0); c.quadraticCurveTo(bend * len * .32, -len * .62, bend * len, -len); c.stroke();
+    for (let i = 1; i <= 6; i++) {
+      const t = i / 6.4;
+      const px = 2 * (1 - t) * t * bend * len * .32 + t * t * bend * len;
+      const py = 2 * (1 - t) * t * (-len * .62) + t * t * (-len);
+      const leafLen = len * rr(.075, .11) * (1 - .3 * t), leafW = Math.max(1, len * .015 * (1 - .2 * t));
+      for (const side of [-1, 1]) {
+        c.save(); c.translate(px, py); c.rotate(side > 0 ? -.5 + bend * .12 : Math.PI + .5 + bend * .12);
+        c.fillStyle = `hsla(${(hue + rr(-4, 8)).toFixed(0)}, ${Math.round(40 + rr(0, 10))}%, ${Math.round(38 + rr(0, 12) + (side > 0 ? 3 : 0))}%, ${(alpha * rr(.68, 1)).toFixed(3)})`;
+        c.beginPath(); c.ellipse(leafLen * .55, 0, leafLen * .55, leafW, 0, 0, TAU); c.fill();
+        c.restore();
+      }
+    }
+    c.restore();
+  }
+  function flower(x, y, r, tint) {
+    for (let k = 0; k < 5; k++) {
+      const a = k * TAU / 5 - Math.PI / 2;
+      c.fillStyle = `rgba(${tint},.78)`;
+      c.beginPath(); c.ellipse(x + Math.cos(a) * r * .82, y + Math.sin(a) * r * .82, r * .58, r * .34, a, 0, TAU); c.fill();
+    }
+    c.fillStyle = 'rgba(255,218,136,.92)';
+    c.beginPath(); c.arc(x, y, Math.max(.8, r * .33), 0, TAU); c.fill();
+  }
+  function wildflower(fx, tint) {
+    const x = W * fx, gy = near(x) + H * .002, len = H * rr(.022, .04);
+    const tx = x + rr(-.006, .006) * W, ty = gy - len;
+    c.strokeStyle = 'rgba(104,165,119,.55)'; c.lineWidth = Math.max(.7, .8 * sc);
+    c.beginPath(); c.moveTo(x, gy); c.quadraticCurveTo(x + (tx - x) * .3, gy - len * .55, tx, ty); c.stroke();
+    flower(tx, ty, Math.max(1.5, 2.2 * sc), tint);
+  }
+  function mushroom(x, baseY, h, capR, rot) {
+    c.save(); c.translate(x, baseY); c.rotate(rot || 0);
+    c.fillStyle = 'rgba(0,0,0,.24)'; c.beginPath(); c.ellipse(0, h * .05, capR * .95, capR * .28, 0, 0, TAU); c.fill();
+    const sg = c.createLinearGradient(0, 0, 0, -h);
+    sg.addColorStop(0, 'rgba(191,166,128,.62)'); sg.addColorStop(1, 'rgba(250,233,200,.92)');
+    c.strokeStyle = sg; c.lineWidth = Math.max(1.3, capR * .35); c.lineCap = 'round';
+    c.beginPath(); c.moveTo(0, 0); c.quadraticCurveTo(-capR * .18, -h * .5, 0, -h); c.stroke();
+    const cg = c.createLinearGradient(-capR, -h - capR * .7, capR * .6, -h + capR * .2);
+    cg.addColorStop(0, 'rgba(246,190,118,.97)'); cg.addColorStop(.55, 'rgba(198,128,77,.97)'); cg.addColorStop(1, 'rgba(112,68,49,.97)');
+    c.fillStyle = cg; c.beginPath(); c.moveTo(-capR, -h * .86);
+    c.bezierCurveTo(-capR * .9, -h - capR * .82, -capR * .28, -h - capR * 1.08, 0, -h - capR * 1.02);
+    c.bezierCurveTo(capR * .34, -h - capR * 1.05, capR * .9, -h - capR * .76, capR, -h * .86);
+    c.quadraticCurveTo(capR * .4, -h * .64, 0, -h * .68); c.quadraticCurveTo(-capR * .45, -h * .64, -capR, -h * .86); c.closePath(); c.fill();
+    c.fillStyle = 'rgba(255,230,184,.34)'; c.beginPath(); c.ellipse(-capR * .26, -h - capR * .55, capR * .38, capR * .17, -.45, 0, TAU); c.fill();
+    c.fillStyle = 'rgba(255,244,214,.55)';
+    for (let k = 0; k < 3; k++) { c.beginPath(); c.arc(capR * (-.35 + k * .34), -h - capR * (.45 + (k % 2) * .15), Math.max(.6, capR * .055), 0, TAU); c.fill(); }
+    c.restore();
+  }
+  function pebble(x, y, w, h, rot, tone) {
+    c.save(); c.translate(x, y); c.rotate(rot || 0);
+    c.fillStyle = 'rgba(0,0,0,.28)'; c.beginPath(); c.ellipse(0, h * .52, w * 1.06, h * .55, 0, 0, TAU); c.fill();
+    const g = c.createLinearGradient(-w * .4, -h, w * .45, h * .75);
+    if (tone === 'warm') { g.addColorStop(0, '#7c8a84'); g.addColorStop(.42, '#435f63'); g.addColorStop(1, '#142b33'); }
+    else { g.addColorStop(0, '#688b8d'); g.addColorStop(.42, '#345763'); g.addColorStop(1, '#112630'); }
+    c.fillStyle = g; c.beginPath(); c.moveTo(-w, h * .12);
+    c.bezierCurveTo(-w * 1.06, -h * .55, -w * .52, -h * .98, -w * .05, -h);
+    c.bezierCurveTo(w * .55, -h * 1.04, w * 1.04, -h * .5, w, h * .04);
+    c.bezierCurveTo(w * .96, h * .55, w * .5, h * .8, w * .12, h * .72);
+    c.bezierCurveTo(-w * .34, h * .95, -w * .92, h * .62, -w, h * .12); c.closePath(); c.fill();
+    const hl = c.createRadialGradient(-w * .3, -h * .55, 1, -w * .3, -h * .4, w * .95);
+    hl.addColorStop(0, 'rgba(222,244,235,.34)'); hl.addColorStop(.45, 'rgba(170,220,215,.10)'); hl.addColorStop(1, 'rgba(170,220,215,0)');
+    c.fillStyle = hl; c.fill();
+    c.strokeStyle = 'rgba(215,240,232,.16)'; c.lineWidth = Math.max(.7, sc * .7);
+    c.beginPath(); c.moveTo(-w * .74, -h * .07); c.quadraticCurveTo(-w * .42, -h * .82, w * .06, -h * .82); c.stroke();
+    c.restore();
+  }
+
+  // ── 3. 远丘 → 中丘 → 后方植物 → 近丘 ──
+  fillRidge(far, [[0, 'rgba(40,101,89,.80)'], [.4, 'rgba(22,73,68,.88)'], [1, 'rgba(7,27,34,.96)']], 'rgba(150,224,196,.16)');
+  sprinkle(far, 46, .05, .16);
+  mist(H * .835, H * .055, .075);
+  fillRidge(mid, [[0, 'rgba(45,119,91,.90)'], [.42, 'rgba(20,76,62,.95)'], [1, 'rgba(6,30,30,.97)']], 'rgba(174,236,195,.22)');
+  sprinkle(mid, 120, .07, .22);
+  mist(H * .895, H * .028, .045);
+
+  const b1 = W * (.285 + .02 * j1);
+  tuft(b1, mid(b1) + H * .004, 11, .95, H * .052, .35);
+  sprig(b1 + W * .018, mid(b1) + H * .003, H * .078, -.18, .38);
+  sprig(W * .86, mid(W * .86) + H * .003, H * .055, .25, .32);
+  tuft(W * .87, mid(W * .87) + H * .002, 8, .8, H * .04, .3);
+
+  fillRidge(near, [[0, 'rgba(71,137,95,.93)'], [.42, 'rgba(28,88,68,.96)'], [1, 'rgba(7,28,28,.98)']], 'rgba(206,236,172,.22)');
+  sprinkle(near, 130, .09, .24);
+
+  // ── 4. 沉木：右侧拱起的一小截，半埋进近丘里 ──
+  const wpx = [W * .585, W * .635, W * .744, W * .804];
+  const wpy = [near(W * .585) - H * .002, near(W * .635) - H * .062, near(W * .744) - H * .074, near(W * .804) - H * .004];
+  const wp = t => { const m = 1 - t; return { x: m * m * m * wpx[0] + 3 * m * m * t * wpx[1] + 3 * m * t * t * wpx[2] + t * t * t * wpx[3], y: m * m * m * wpy[0] + 3 * m * m * t * wpy[1] + 3 * m * t * t * wpy[2] + t * t * t * wpy[3] }; };
+  function woodStroke(lw, style, dy) {
+    c.strokeStyle = style; c.lineWidth = lw; c.beginPath(); c.moveTo(wpx[0], wpy[0] + dy);
+    c.bezierCurveTo(wpx[1], wpy[1] + dy, wpx[2], wpy[2] + dy, wpx[3], wpy[3] + dy); c.stroke();
+  }
+  woodStroke(Math.max(3.2, 4.8 * sc), 'rgba(15,18,16,.42)', 0);
+  const wg = c.createLinearGradient(0, near(W * .7) - H * .075, 0, near(W * .6) + H * .02);
+  wg.addColorStop(0, 'rgba(128,92,62,.96)'); wg.addColorStop(.5, 'rgba(77,54,37,.98)'); wg.addColorStop(1, 'rgba(27,22,18,.98)');
+  woodStroke(Math.max(2.2, 3.0 * sc), wg, 0);
+  woodStroke(Math.max(.65, .8 * sc), 'rgba(215,172,118,.30)', -H * .011);
+  const wb = wp(.42);
+  c.strokeStyle = 'rgba(68,47,32,.97)'; c.lineWidth = Math.max(1.4, 1.7 * sc);
+  c.beginPath(); c.moveTo(wb.x, wb.y - H * .005); c.quadraticCurveTo(wb.x + W * .016, wb.y - H * .026, wb.x + W * .038, wb.y - H * .03); c.stroke();
+  for (const [wt, ws] of [[.27, .014], [.4, .017], [.56, .015], [.71, .012]]) {
+    const p = wp(wt); c.fillStyle = 'rgba(102,180,116,.55)';
+    c.beginPath(); c.ellipse(p.x, p.y - H * .006, W * ws, Math.max(1.4, W * ws * .36), -.18, 0, TAU); c.fill();
+  }
+
+  // ── 5. 近景：石块、蕨草、小蘑菇和苔花 ──
+  pebble(W * .218, near(W * .218) - H * .004, W * .043, H * .019, -.12, 'cool');
+  pebble(W * .274, near(W * .274) + H * .001, W * .032, H * .014, .18, 'warm');
+  pebble(W * .155, near(W * .155) + H * .003, W * .022, H * .010, -.2, 'cool');
+  pebble(W * .682, near(W * .682) - H * .004, W * .056, H * .026, .06, 'cool');
+  pebble(W * .605, near(W * .605) + H * .001, W * .022, H * .010, -.18, 'warm');
+  pebble(W * .765, near(W * .765) + H * .004, W * .019, H * .009, .1, 'cool');
+  tuft(W * .208, near(W * .208) + H * .006, 17, 1.15, H * .083, .72);
+  tuft(W * .38, near(W * .38) + H * .006, 9, .7, H * .036, .55);
+  tuft(W * .775, near(W * .775) + H * .006, 13, .9, H * .058, .65);
+  sprig(W * .33, near(W * .33) + H * .004, H * .125, -.2, .72);
+  sprig(W * .748, near(W * .748) + H * .003, H * .085, .28, .58);
+  mushroom(W * .405, near(W * .405) + H * .003, H * .037, W * .0145, -.08);
+  mushroom(W * .428, near(W * .428) + H * .004, H * .025, W * .0095, .12);
+  mushroom(W * .66, near(W * .66) + H * .002, H * .028, W * .011, .06);
+  wildflower(.185, '255,228,178'); wildflower(.248, '210,238,215'); wildflower(.297, '255,226,170');
+  wildflower(.362, '225,238,206'); wildflower(.73, '255,228,178'); wildflower(.84, '205,236,214');
+}
+
 function buildDecor() {
   R.stars = []; R.moss = [];
   const W = R.W, H = R.H, sc = W / 420;
@@ -1208,6 +1447,8 @@ function buildDecor() {
     const y = H * rand(.79, .962), hw = bottleHalfWidth(y) * .955;
     R.moss.push({ x: R.cx + rand(-hw, hw), y, r: rand(.6, 2.2) * sc, a: rand(.1, .4), tw: rand(.5, 2.2), ph: rand(TAU), col: Math.random() < .18 ? 'rgba(240,208,140,1)' : 'rgba(96,224,170,1)' });
   }
+  buildTerrarium();
+  R.mood = null;
 }
 
 function resizeCanvas() {
@@ -1240,19 +1481,21 @@ function render() {
   c.setTransform(R.dpr, 0, 0, R.dpr, 0, 0);
   const hour = hourAt(t);
   const dayF = clamp((Math.sin(((hour - 6) / 24) * TAU) + .35) / 1.35, 0, 1);
-  const twi = Math.exp(-Math.pow((hour - 6.4) / 1.7, 2)) + Math.exp(-Math.pow((hour - 18.6) / 1.7, 2));
+  const mood = bottleMood(hour);
   c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
 
-  // 1. 瓶内天色
+  // 1. 瓶内四时天色：与窗外同一段时间，但调成一只玻璃瓶自己的光和色
   const g = c.createLinearGradient(0, 0, 0, H);
-  g.addColorStop(0, mixRGB([4, 10, 19], [12, 38, 50], dayF));
-  g.addColorStop(.55, mixRGB([6, 18, 29], [18, 54, 60], dayF));
-  g.addColorStop(1, mixRGB([9, 24, 36], [24, 66, 64], dayF));
+  g.addColorStop(0, rgbaStr(mood.top, 1));
+  g.addColorStop(.55, rgbaStr(mood.mid, 1));
+  g.addColorStop(1, rgbaStr(mood.bottom, 1));
   c.fillStyle = g; c.fillRect(0, 0, W, H);
-  if (twi > .01) { const tg = c.createLinearGradient(0, 0, 0, H * .75); tg.addColorStop(0, `rgba(240,170,90,${(.13 * twi).toFixed(3)})`); tg.addColorStop(1, 'rgba(240,170,90,0)'); c.fillStyle = tg; c.fillRect(0, 0, W, H * .75); }
   const top = c.createRadialGradient(W * .5, -H * .08, 10, W * .5, -H * .08, H * .75);
-  top.addColorStop(0, `rgba(160,235,225,${(.15 + .08 * dayF).toFixed(3)})`); top.addColorStop(1, 'rgba(160,235,225,0)');
+  top.addColorStop(0, rgbaStr(mood.halo, mood.haloA + .03 * dayF)); top.addColorStop(1, rgbaStr(mood.halo, 0));
   c.fillStyle = top; c.fillRect(0, 0, W, H * .8);
+
+  // 1.2 瓶底微地貌（离屏预渲染，每帧只贴一次图）
+  if (R.terrarium) c.drawImage(R.terrarium, 0, 0, W, H);
 
   c.globalCompositeOperation = 'lighter';
   // 1.5 瓶兆 · 月华夜：冷色的月光从瓶口右上方漫进来
@@ -1267,9 +1510,17 @@ function render() {
     c.strokeStyle = 'rgba(190,218,255,.12)'; c.lineWidth = mr * .5; c.beginPath(); c.arc(mx, my, mr * 1.38, 0, TAU); c.stroke();
   }
   // 2. 从瓶口斜落的天光
-  const ba = .03 + .05 * dayF, beam = c.createLinearGradient(W * .62, 0, W * .2, H * .82);
-  beam.addColorStop(0, `rgba(190,240,225,${ba.toFixed(3)})`); beam.addColorStop(1, 'rgba(190,240,225,0)');
+  const ba = mood.beamA + .016 * dayF, beam = c.createLinearGradient(W * .62, 0, W * .2, H * .82);
+  beam.addColorStop(0, rgbaStr(mood.beam, ba)); beam.addColorStop(1, rgbaStr(mood.beam, 0));
   c.fillStyle = beam; c.beginPath(); c.moveTo(W * .52, 0); c.lineTo(W * .72, 0); c.lineTo(W * .5, H * .88); c.lineTo(W * .08, H * .76); c.closePath(); c.fill();
+  // 2.5 瓶内四时底色：底部一层很轻的时段色，让整只瓶子和窗外同呼吸
+  if (mood.washA > .005) {
+    const wg = c.createLinearGradient(0, H * .34, 0, H);
+    wg.addColorStop(0, rgbaStr(mood.wash, 0));
+    wg.addColorStop(.62, rgbaStr(mood.wash, mood.washA * .4));
+    wg.addColorStop(1, rgbaStr(mood.wash, mood.washA));
+    c.fillStyle = wg; c.fillRect(0, H * .34, W, H * .66);
+  }
   // 3. 悬浮星尘
   for (const s of R.stars) { const a = s.a * (.45 + .55 * Math.sin(t * s.tw + s.ph)); if (a <= 0) continue; c.globalAlpha = clamp(a, 0, 1); c.fillStyle = s.col; c.beginPath(); c.arc(s.x, s.y, s.r, 0, TAU); c.fill(); }
   c.globalAlpha = 1;
@@ -2092,6 +2343,7 @@ function startFresh() {
   const sound = S ? S.settings.sound !== false : true;
   S = blankWorld(sound);
   populateWorld();
+  buildDecor(); R.mood = null;
   R.byId = new Map(S.agents.map(a => [a.id, a]));
   applyPauseUi(); rebuildSpecies(); setRightTab('chron'); rebuildTimeline(); syncHud(true); drawSparkline();
   saveGame();
@@ -2344,6 +2596,7 @@ function init() {
     S = blankWorld(true); populateWorld(); R.byId = new Map(S.agents.map(a => [a.id, a])); setupIntroSaved(false);
   }
   settleWorldToBottle();
+  buildDecor(); R.mood = null;
   R.sprites = new Map();
   bindUi();
   resetOverlayUi();
